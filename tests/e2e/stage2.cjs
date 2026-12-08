@@ -152,6 +152,11 @@ async function waitPlaying(page, minTime = 0.5, timeout = 15000) {
     }
 
     await L.check('403 cannotDownloadAbusiveFile 自動加 acknowledgeAbuse 重試', async () => {
+      // 根目錄的預載可能已經把這個小檔案整個抓進快取，先清掉才看得到實際的 Drive 請求
+      await page.goto(`${L.APP}#/settings`);
+      await page.waitForTimeout(300);
+      await page.evaluate(() => navigator.serviceWorker.controller.postMessage({ type: 'clear-cache' }));
+      await page.waitForTimeout(500);
       await L.driveLog(true);
       await openFile(page, 'root', 'v_abuse');
       await waitPlaying(page);

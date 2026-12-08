@@ -123,7 +123,7 @@ a { color: var(--accent); }
 .row .size { flex: none; color: var(--muted); font-size: 0.85rem; }
 .pad { padding: 16px; margin: 0; }
 
-.player-slot:not(:empty) { margin-bottom: 16px; }
+.player-slot:not(:empty) { margin: 8px 0 16px; scroll-margin-top: 8px; }
 .player {
   background: var(--panel);
   border-radius: var(--radius);
