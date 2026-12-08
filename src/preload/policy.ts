@@ -30,7 +30,7 @@ interface NetworkInformationLike {
 
 /**
  * 偵測網路類型。注意：Windows 桌機版 Chrome 不提供 connection.type（是 undefined），
- * 這種情況會套用 CONFIG.preload.unknownNetworkAs（預設 'cellular'，保守省流量）。
+ * 這種情況會套用 CONFIG.preload.unknownNetworkAs（目前設為 'wifi'，因為只有桌機會判斷不出來）。
  */
 export function detectNetwork(): NetworkInfo {
   const conn = (navigator as Navigator & { connection?: NetworkInformationLike }).connection;

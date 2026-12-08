@@ -290,7 +290,7 @@ src/
 | `preload.tailBytes` | 1 MiB | 每檔預載結尾大小（mp4 索引常在檔尾） |
 | `preload.maxConcurrent` | 3 | 預載同時連線數上限 |
 | `preload.resumeAfterIdleMs` | 3000 | 播放停止讀取多久後恢復預載 |
-| `preload.unknownNetworkAs` | `'cellular'` | 判斷不出網路類型時當作哪一種 |
+| `preload.unknownNetworkAs` | `'wifi'` | 判斷不出網路類型時當作哪一種 |
 | `cache.chunkSize` | 1 MiB | 區塊大小 |
 | `cache.defaultLimitBytes` | 2 GiB | 預設快取上限（設定頁可改，存在 IndexedDB） |
 | `cache.minLimitBytes` / `maxLimitBytes` | 256 MiB / 50 GiB | 設定頁可調範圍 |
@@ -300,14 +300,15 @@ src/
 ### Windows 桌機的網路類型限制
 
 預載策略靠 `navigator.connection.type` 區分 Wi-Fi 與行動網路，但 **Windows 桌機版 Chrome 不提供 `type`**
-（值是 `undefined`），所以桌機會落到 `preload.unknownNetworkAs`，預設 `'cellular'`（只預載 5 個、每個 2 MiB）。
-如果你的桌機一向接 Wi-Fi 或有線網路、想預載更多，把 `src/config.ts` 的
+（值是 `undefined`），所以桌機會落到 `preload.unknownNetworkAs`。目前設為 `'wifi'`（20 個檔案、每個開頭 4 MiB），
+因為桌機通常接 Wi-Fi 或有線網路；Android Chrome 會提供真正的網路類型，不受這個設定影響。
+如果想改回保守省流量，把 `src/config.ts` 的
 
 ```ts
-unknownNetworkAs: 'cellular' as 'cellular' | 'wifi',
+unknownNetworkAs: 'wifi' as 'cellular' | 'wifi',
 ```
 
-改成 `'wifi'`，commit 到 main 重新部署即可。瀏覽器開啟「省流量模式」（`saveData`）時一律當作行動網路。
+改成 `'cellular'`，commit 到 main 重新部署即可。瀏覽器開啟「省流量模式」（`saveData`）時一律當作行動網路。
 設定頁會顯示目前判斷的結果（Wi-Fi / 行動網路 / 判斷不出來→當作…）。
 
 ## 格式相容表
@@ -508,7 +509,7 @@ Google 登入畫面（登不進去，會看到「沒有網路…」提示）
 
 | # | 測試 | 預期結果 |
 |---|---|---|
-| 1 | Wi-Fi（或把 `unknownNetworkAs` 改 `'wifi'`）進入含 30 個以上影片的資料夾，F12 → Network 篩選 `googleapis` | 約 20 個檔案各有一個 `Range: bytes=0-4194303` 與一個檔尾的請求；設定頁的預載狀態從排隊變成完成 |
+| 1 | Wi-Fi 或 Windows 電腦，進入含 30 個以上影片的資料夾，F12 → Network 篩選 `googleapis` | 約 20 個檔案各有一個 `Range: bytes=0-4194303` 與一個檔尾的請求；設定頁的預載狀態從排隊變成完成 |
 | 2 | 行動網路（Android 用行動數據，或開省流量模式）重做 1 | 只預載 5 個檔案，開頭請求是 `bytes=0-2097151` |
 | 3 | 預載進行中看 Network | 同時進行中的 Drive 請求不超過 3 個 |
 | 4 | 預載進行中點開一個影片播放 | 預載請求立刻被取消（Network 顯示 cancelled），播放速度不受影響；影片緩衝滿、暫停約 3 秒後預載自動繼續 |

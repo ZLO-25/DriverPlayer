@@ -77,9 +77,10 @@ export const CONFIG = {
     /**
      * 判斷不出網路類型時當作哪一種。
      * Windows 桌機版 Chrome 不提供 navigator.connection.type，所以桌機會落到這個值；
-     * 預設 'cellular'（保守省流量）。如果你的桌機都是接 Wi-Fi／有線，可改成 'wifi' 以預載更多。
+     * 設為 'wifi'（ZL 2026-12-08 決定：桌機通常接 Wi-Fi／有線）。Android Chrome 會提供真正的網路類型，不受影響。
+     * 想改回保守省流量就改成 'cellular'。
      */
-    unknownNetworkAs: 'cellular' as 'cellular' | 'wifi',
+    unknownNetworkAs: 'wifi' as 'cellular' | 'wifi',
   },
 
   /** 快取（Service Worker 的 Cache Storage + IndexedDB 索引） */

@@ -213,9 +213,9 @@ const rangeStart = (r) => Number(/bytes=(\d+)-/.exec(r || '')?.[1]);
       await L.driveLog(true);
       await page.goto(L.APP + '#/f/f_many');
       await page.waitForFunction(() => { const l = window.__preloadMsgs.at(-1); return l && l.queued === 0 && l.active === 0 && l.done > 0; }, null, { timeout: 30000 });
-      await L.check('判斷不出網路類型時當成行動網路（5 個檔案）', async () => {
+      await L.check('判斷不出網路類型時依設定當成 Wi-Fi（20 個檔案）', async () => {
         const ids = new Set((await L.driveLog()).filter((e) => /\/m_\d+$/.test(e.path)).map((e) => e.path));
-        L.assert(ids.size === 5, 'files ' + ids.size);
+        L.assert(ids.size === 20, 'files ' + ids.size);
       });
       await browser.close();
     }

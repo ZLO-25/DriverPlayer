@@ -105,22 +105,22 @@ const cur = (page) => page.$eval(M, (m) => m.currentTime);
     });
 
     await L.check('播放 70% 時預載下一個檔案', async () => {
-      // 「很多檔案」在行動網路模式只預載前 5 個，所以 片段 11 不會被資料夾預載抓到
-      await openFile(page, 'f_many', 'm_10');
+      // 「很多檔案」最多只預載前 20 個，所以 片段 22 不會被資料夾預載抓到
+      await openFile(page, 'f_many', 'm_21');
       await waitPlaying(page);
       await sleep(1000);
       await L.driveLog(true);
       await page.$eval(M, (m) => { m.currentTime = m.duration * 0.75; });
       await sleep(6000);
       const log = await L.driveLog();
-      const next = log.filter((e) => e.path.endsWith('/m_11'));
+      const next = log.filter((e) => e.path.endsWith('/m_22'));
       L.assert(next.length > 0, '沒有預載下一個：' + JSON.stringify(log.map((e) => e.path + ' ' + e.range)));
-      return '片段 11：' + next.map((e) => e.range).join(', ');
+      return '片段 22：' + next.map((e) => e.range).join(', ');
     });
 
     await L.check('播完自動播下一個', async () => {
       await page.$eval(M, (m) => { m.currentTime = m.duration - 0.5; });
-      await page.waitForFunction(() => location.hash.endsWith('/p/m_11'), null, { timeout: 10000 });
+      await page.waitForFunction(() => location.hash.endsWith('/p/m_22'), null, { timeout: 10000 });
       await waitPlaying(page);
       L.assert(await page.$('.file-list .row.active'), '列表應標示正在播放');
       return page.url().split('#')[1];
@@ -128,9 +128,9 @@ const cur = (page) => page.$eval(M, (m) => m.currentTime);
 
     await L.check('上一個 / 下一個按鈕', async () => {
       await page.click('.prev');
-      await page.waitForFunction(() => location.hash.endsWith('/p/m_10'));
+      await page.waitForFunction(() => location.hash.endsWith('/p/m_21'));
       await page.click('.next');
-      await page.waitForFunction(() => location.hash.endsWith('/p/m_11'));
+      await page.waitForFunction(() => location.hash.endsWith('/p/m_22'));
     });
 
     await L.check('關閉「自動播下一個」後播完不跳', async () => {
