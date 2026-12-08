@@ -1,5 +1,9 @@
 import { defineConfig } from 'vite';
+import { computeShell } from './scripts/shell-manifest.mjs';
 import { BASE_PATH } from './vite.shared';
+
+/** app shell 預先快取清單與版本（算法與說明見 scripts/shell-manifest.mjs） */
+const shell = computeShell();
 
 /**
  * Service Worker 的獨立建置：接在頁面建置之後執行（emptyOutDir: false 才不會把頁面檔案刪掉）。
@@ -15,6 +19,10 @@ import { BASE_PATH } from './vite.shared';
 export default defineConfig({
   base: BASE_PATH,
   publicDir: false, // 公用資源已由頁面建置複製，這裡不必再複製一次
+  define: {
+    __SHELL_FILES__: JSON.stringify(shell.files),
+    __SHELL_VERSION__: JSON.stringify(shell.version),
+  },
   build: {
     target: 'es2022',
     sourcemap: false,

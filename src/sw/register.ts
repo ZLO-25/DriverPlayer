@@ -19,6 +19,7 @@ let started: Promise<void> | null = null;
 let failure: Error | null = null;
 /** 頁面目前是否已通過密碼門；SW 重啟或換新 controller 時要重新告訴它 */
 let sessionUnlocked = false;
+const updateListeners = new Set<() => void>();
 let lastPreloadStatus: PreloadStatus | null = null;
 const preloadListeners = new Set<(s: PreloadStatus) => void>();
 
@@ -33,6 +34,12 @@ export function onPreloadStatus(listener: (s: PreloadStatus) => void): () => voi
   preloadListeners.add(listener);
   if (lastPreloadStatus) listener(lastPreloadStatus);
   return () => preloadListeners.delete(listener);
+}
+
+/** 訂閱「新版 Service Worker 已接手」：頁面還在跑舊程式，要提示使用者重新整理 */
+export function onSwUpdate(listener: () => void): () => void {
+  updateListeners.add(listener);
+  return () => updateListeners.delete(listener);
 }
 
 function postToSw(msg: PageToSw) {
@@ -118,6 +125,11 @@ export function initServiceWorker(): Promise<void> {
       failure = new Error('開發模式不支援串流；請用 npm run build && npm run preview 測試');
       return;
     }
+    // 載入時就已被舊版 SW 控制，之後 controller 換人才算「更新」；第一次安裝的接管不該顯示更新提示
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController) for (const l of updateListeners) l();
+    });
     navigator.serviceWorker.addEventListener('message', onMessage);
     navigator.serviceWorker.addEventListener('controllerchange', sendCurrentToken);
     onTokenEvent((e) => {

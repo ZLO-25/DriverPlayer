@@ -21,6 +21,8 @@ export type TokenEvent =
   | { type: 'needs-reconnect' };
 
 let gisLoading: Promise<void> | null = null;
+/** 最近一次載入 GIS 是否失敗（沒網路或被擋）；登入畫面用它決定要不要提示「離線模式」 */
+let gisFailed = false;
 let client: google.accounts.oauth2.TokenClient | null = null;
 
 let accessToken: string | null = null;
@@ -36,9 +38,13 @@ function loadGis(): Promise<void> {
     const s = document.createElement('script');
     s.src = GIS_SRC;
     s.async = true;
-    s.onload = () => resolve();
+    s.onload = () => {
+      gisFailed = false;
+      resolve();
+    };
     s.onerror = () => {
       gisLoading = null;
+      gisFailed = true;
       reject(new Error('無法載入 Google 登入元件，請檢查網路'));
     };
     document.head.appendChild(s);
@@ -47,11 +53,14 @@ function loadGis(): Promise<void> {
 }
 
 /** 預先載入，讓使用者按「登入」時能立刻開出彈出視窗（瀏覽器只允許在點擊後短時間內開視窗） */
-export function preloadGis() {
+export function preloadGis(onFail?: () => void) {
   loadGis().catch(() => {
-    /* 真正登入時會再顯示錯誤 */
+    /* 真正登入時會再顯示錯誤；呼叫端可選擇在失敗時更新畫面 */
+    onFail?.();
   });
 }
+
+export const gisLoadFailed = (): boolean => gisFailed;
 
 function emit(e: TokenEvent) {
   for (const l of listeners) l(e);

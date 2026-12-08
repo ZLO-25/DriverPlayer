@@ -122,6 +122,21 @@ export const CONFIG = {
     savePositionEveryMs: 5000,
   },
 
+  /**
+   * 離線下載（第 5 階段）：把檔案存進瀏覽器的私有檔案系統（OPFS），沒網路也能播。
+   * 這個檔案同時會被 Service Worker 載入（SW 要知道資料夾名稱），所以只能放純數值。
+   */
+  offline: {
+    /** 每次向 Drive 要多大一段（Range）；越大請求越少，越小暫停時損失越少 */
+    downloadChunkBytes: 8 * MiB,
+    /** OPFS 裡存放下載檔的資料夾名稱 */
+    dir: 'offline',
+    /** 判斷「空間夠不夠」時，額外替瀏覽器與其他功能保留的空間 */
+    safetyMarginBytes: 200 * MiB,
+    /** 每寫入多少位元組就把檔案「關閉再重開」一次，確保資料真的落地（當機也只會損失這一段） */
+    checkpointBytes: 256 * MiB,
+  },
+
   /** 副檔名清單：Drive 常把 mkv / flac 標成 application/octet-stream，所以不能只看 mimeType */
   media: {
     video: ['mp4', 'm4v', 'mkv', 'webm', 'mov'],

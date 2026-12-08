@@ -38,6 +38,7 @@ function formatSpeed(bytesPerSec: number): string {
   return `${Math.round(bytesPerSec / 1024)} KB/s`;
 }
 
+const NETWORK_IDLE = 1;
 const HAVE_FUTURE_DATA = 3;
 /** 掉格數在 1 秒內增加超過這個數，視為「解碼跟不上」的跡象 */
 const DROPPED_FRAMES_FAST = 5;
@@ -330,10 +331,14 @@ export function createPlayer(opts: {
       media.duration > 0 &&
       media.buffered.length > 0 &&
       media.buffered.end(media.buffered.length - 1) >= media.duration - 0.1;
+    // 保險：暫停中的媒體，瀏覽器可能在「它覺得夠了」時暫停下載（networkState = IDLE），
+    // 這時前方緩衝可能還不到門檻，若一直等就會永遠不開播，所以改為直接開始。
+    const browserSuspended = media.networkState === NETWORK_IDLE && media.readyState >= HAVE_FUTURE_DATA;
     if (
       ahead >= startSeconds ||
       servedBytes >= startBytes ||
-      wholeFileLoaded
+      wholeFileLoaded ||
+      browserSuspended
     ) {
       beginPlayback();
       return;

@@ -12,7 +12,7 @@
                  資料夾預載、LRU 快取也在這裡
 ```
 
-目前進度：**第 4 階段**（續播、倍速、快捷鍵、播放清單與自動下一個、字幕、鎖定畫面控制；第 3 階段的預載與區塊快取、第 2 階段的資料夾瀏覽與串流、第 1 階段的登入與密碼門已完成）。
+目前進度：**第 5 階段（全部階段完成）**（離線下載到瀏覽器私有空間、離線模式、PWA 可安裝到主畫面與 app shell 預先快取；第 4 階段的續播、倍速、快捷鍵、播放清單與自動下一個、字幕、鎖定畫面控制；第 3 階段的預載與區塊快取、第 2 階段的資料夾瀏覽與串流、第 1 階段的登入與密碼門已完成）。
 
 ---
 
@@ -156,6 +156,10 @@ vite.config.ts                 頁面建置：CSP 設定
 vite.sw.config.ts              Service Worker 的獨立建置（輸出單一檔案 dist/sw.js）
 vite.shared.ts                 兩個建置共用的 base path（/DriverPlayer/）
 scripts/make-hash.mjs          產生密碼 / email 雜湊
+scripts/make-icons.cjs         用 Playwright 把 public/icons/icon.svg 轉成三張 PNG 圖示（開發用，產生後直接 commit）
+scripts/shell-manifest.mjs     建置 SW 時算出 app shell 預先快取清單與版本字串
+public/manifest.webmanifest    PWA 設定（名稱、圖示、standalone）
+public/icons/                  PWA 圖示（icon.svg 與三張 PNG）
 src/
   config.ts                    所有可調整數值 + 建置時注入的 Secrets
   main.ts                      登入流程的畫面切換
@@ -173,6 +177,10 @@ src/
   player/mediaSession.ts       鎖定畫面／耳機按鈕控制
   preload/policy.ts            預載策略：偵測網路類型、決定預載幾個檔案
   shared/messages.ts           頁面與 Service Worker 的訊息型別
+  shared/offlineDb.ts          離線下載清單（IndexedDB 'dp-offline'，頁面與 SW 共用）
+  offline/store.ts             OPFS 檔案存取、可用空間估算
+  offline/downloader.ts        下載器：Range 分段、暫停／續傳、佇列
+  pwa/install.ts               「安裝到主畫面」按鈕支援
   sw/sw.ts                     Service Worker 進入點（建置成 dist/sw.js），分派訊息
   sw/stream.ts                 /stream/ 處理：快取優先、缺的向 Drive 要
   sw/chunkCache.ts             區塊快取 + LRU（Cache Storage）
@@ -182,7 +190,7 @@ src/
   sw/token.ts                  token 與「是否已解鎖」旗標（只放記憶體）
   sw/stats.ts                  網速統計與「播放是否忙碌」
   sw/register.ts               頁面端橋接：註冊 SW、同步 token、送訊息、查快取用量
-  ui/                          畫面（含 browser.ts 資料夾瀏覽器、settings.ts 設定頁）
+  ui/                          畫面（含 browser.ts 資料夾瀏覽器、settings.ts 設定頁、offline.ts 離線頁）
 ```
 
 ## 串流播放怎麼運作
@@ -332,6 +340,103 @@ unknownNetworkAs: 'cellular' as 'cellular' | 'wifi',
 
 ---
 
+## 第 5 階段功能說明
+
+### 離線下載
+
+在資料夾列表，影片與音訊檔旁邊有一顆小按鈕 ⬇️。按下去會先展開確認面板，顯示
+「檔案大小 X GB · 可用空間 Y GB」；空間不夠會顯示「空間不足」並禁用「下載」。
+可用空間 = 瀏覽器配額 − 已用 − 預留的安全空間（預設 200 MiB）。
+
+```
+ 頁面（下載器）                          Drive
+   │  Range: bytes=0-8MiB   ───────────▶ │
+   │  ◀────────────────────── 206 資料 ─ │
+   ▼
+ 寫進 OPFS 檔案 offline/<fileId>（瀏覽器私有檔案空間）
+   │  每段完成 → 把 bytesDone 記進 IndexedDB 'dp-offline'
+   ▼
+ 播放時：<video> ──Range──▶ Service Worker
+                              ├─ 清單說「已下載完成」且檔案完整？ ──▶ 直接從 OPFS 回應（不需要網路與 token）
+                              └─ 否 ──▶ 原本的快取優先串流（第 2、3 階段）
+```
+
+- **一次下載一個**，其餘排隊（先進先出）。到「⬇️ 離線」頁可以暫停、繼續、刪除（刪除要點兩次確認），也能直接按「播放」，播放清單就是已下載完成的項目。
+- **暫停 / 繼續**：暫停會立刻中斷連線並把已寫入的資料存好；繼續時從上次的位置接著要，不是重來。
+- **離線檔案是放在你這台裝置的瀏覽器裡**，不會上傳到任何地方。清單裡會存檔名與進度（為了離線時能顯示名稱），不存 token。
+- 設定頁會顯示離線檔案佔用的空間，並有「刪除所有離線檔案」（也是兩段確認）。
+
+**限制（請先知道）**
+
+| 限制 | 說明 |
+|---|---|
+| 頁面必須保持開啟 | 下載是由開著的頁面執行的，**不是背景下載**。關掉分頁、關掉 App、手機螢幕休眠太久都可能中斷；回來按「繼續」就會接著下載。鎖定或登出（token 會消失）也會暫停。 |
+| 儲存空間配額 | 瀏覽器給網站的空間有上限（通常是磁碟剩餘空間的一部分）。空間不足時下載會顯示錯誤。 |
+| 可能被清掉 | 如果瀏覽器判定空間吃緊，沒有「永久保存」的網站資料可能被清除（Android 上特別常見）。第一次下載時會要求永久保存；被拒絕時，重要檔案請定期確認還在。 |
+| 部分瀏覽器不支援 | 需要 OPFS（Chrome / Edge / Android Chrome 都支援）。不支援時按下載會顯示提示。 |
+
+### PWA（可安裝、離線開啟）
+
+- 網站有 `manifest.webmanifest` 與圖示，可以像 App 一樣安裝到主畫面，開啟時沒有網址列（standalone）。
+- Service Worker 會把「頁面本身」（HTML、JS、CSS、圖示）預先快取，所以**飛航模式也打得開網站**。開啟頁面時是網路優先（3 秒沒回應就用快取），網站更新後下次連線就會拿到新版。
+- 有新版本時，畫面下方會出現「有新版本，重新整理即可更新」，按「重新整理」即可（不會打斷正在播放的內容）。
+- 瀏覽器判定可安裝時，頂端會多一顆「安裝到主畫面」。
+
+**Android 安裝方式**：用 Chrome 開啟網站 → 右上角選單 → 「安裝應用程式」（或「加到主畫面」）→ 確認。
+
+**離線模式流程**（飛航模式、沒網路時）：
+
+```
+開啟 App / 網頁（從快取載入）
+   │
+   ▼
+輸入密碼（密碼比對是在本機做的，不需要網路）
+   │
+   ▼
+Google 登入畫面（登不進去，會看到「沒有網路…」提示）
+   │  按「離線模式（只看已下載的檔案）」
+   ▼
+離線清單：只能播放已下載的檔案（資料夾等網址會顯示「離線模式：只能播放已下載的檔案」）
+```
+
+離線模式沒有 Google token，所以不能瀏覽雲端硬碟、也不能下載；閒置鎖定依然有效，「鎖定」按鈕會回到密碼門。
+
+### 第 5 階段新增的設定值（`src/config.ts` 的 `offline`）
+
+| 設定 | 預設 | 說明 |
+|---|---|---|
+| `downloadChunkBytes` | 8 MiB | 每次向 Drive 要多大一段 |
+| `dir` | `offline` | OPFS 內放下載檔的資料夾名稱 |
+| `safetyMarginBytes` | 200 MiB | 計算可用空間時預留、不使用的空間 |
+| `checkpointBytes` | 256 MiB | 每寫入這麼多就關閉再重開檔案，確保資料落地（當機時最多損失這一段） |
+
+### 重新產生圖示
+
+改了 `public/icons/icon.svg` 之後，在有 Playwright 的電腦上執行 `node scripts/make-icons.cjs` 會重新產生三張 PNG（再 commit）。
+
+---
+
+## 第 5 階段測試清單
+
+> 一樣用 `npm run build && npm run preview` 或正式網址測。
+
+| # | 測試 | 預期結果 |
+|---|---|---|
+| 1 | 在資料夾列表按某影片旁的 ⬇️ | 展開面板顯示「檔案大小 … · 可用空間 …」；按「取消」收起；空間不夠時顯示「空間不足」且「下載」不能按 |
+| 2 | 按「下載」，到「⬇️ 離線」頁 | 看到進度條、百分比與網速；完成後按鈕變 ✅，列表上也是 ✅ |
+| 3 | 下載到一半按「暫停」，再按「繼續」，F12 → Network 看 Range | 繼續的第一個 Range 起點是暫停的位置（不是 0）；最後檔案可以播放 |
+| 4 | 一次加入兩個下載 | 一個下載中、一個排隊中，前一個完成才開始下一個 |
+| 5 | 已下載完成的檔案按「播放」 | 能播放、可拖曳；Network 沒有對 googleapis 的請求 |
+| 6 | 開啟飛航模式，重新整理（或從主畫面開啟 App）→ 輸入密碼 | 登入畫面顯示「沒有網路連線…」提示；按「離線模式」進入離線清單，已下載的檔案可播放 |
+| 7 | 離線模式下手動改網址到 `#/f/root` | 顯示「離線模式：只能播放已下載的檔案」 |
+| 8 | 刪除單一下載（要點兩次）；設定頁看「離線檔案佔用」 | 刪除後佔用減少；設定頁「刪除所有離線檔案」點兩次後歸零 |
+| 9 | Android Chrome：選單 → 安裝應用程式，從主畫面開啟 | 以獨立視窗（沒有網址列）開啟，圖示正確 |
+| 10 | 部署新版後，已安裝的 App 重新開啟（或重新整理一次） | 畫面下方出現「有新版本，重新整理即可更新」，按下後載入新版 |
+| 11 | 下載中閒置鎖定（或按登出） | 下載暫停；重新登入後到離線頁按「繼續」可接續 |
+| 12 | F12 → Console | 沒有 token、檔名或清單輸出 |
+
+---
+
 ## 第 4 階段功能說明
 
 ### 續播
@@ -461,3 +566,29 @@ unknownNetworkAs: 'cellular' as 'cellular' | 'wifi',
 | 12 | F12 → Console | 沒有 token、沒有 CSP 錯誤 |
 | 13 | F12 → Application → Local / Session Storage | 只有 `dp.lockout`、`dp.unlockedUntil`，沒有 token |
 | 14 | Android Chrome 重做 4～10 | 結果相同 |
+
+---
+
+## 自動化測試（給開發者）
+
+不需要真的 Google 帳號：測試會啟動一個「模擬 Drive」伺服器（`tests/mock-drive/server.mjs`），
+並把 Google 登入換成假的，用 Playwright 驅動 Chromium 實際播放。
+
+```
+Playwright(Chromium) ──▶ 測試版網站 (vite preview :4173)
+                              │ Service Worker
+                              ▼
+                        模擬 Drive (:4300)  ← 可限速、模擬 401 / 403、記錄每個 Range 請求
+```
+
+```bash
+bash tests/make-fixtures.sh   # 產生測試影音檔（需要 ffmpeg，約 140 MB，不會 commit）
+npm run test:e2e              # 依序跑第 2～5 階段（共 66 項）
+```
+
+| 檔案 | 測什麼 |
+|---|---|
+| `tests/e2e/stage2.cjs` | 資料夾瀏覽、串流、拖曳 80%、token 過期、SW 重啟、格式錯誤、閒置鎖定 |
+| `tests/e2e/stage3.cjs` | Wi-Fi／行動網路預載量、同時 3 個、播放讓路、LRU、起播門檻、卡頓原因 |
+| `tests/e2e/stage4.cjs` | 續播、倍速、快捷鍵、播放清單、70% 預載下一個、UTF-8／Big5 字幕、Media Session |
+| `tests/e2e/stage5.cjs` | 離線下載、暫停續傳（內容比對 SHA-256）、飛航模式播放、PWA 資源 |

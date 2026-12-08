@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- 深色底；主要圖案都放在中央 80% 的安全區內（maskable 圖示外圈會被裁切） -->
+  <rect width="512" height="512" fill="#111418"/>
+  <!-- 雲朵 -->
+  <path d="M168 330c-34 0-60-24-60-56 0-29 22-52 51-55 8-38 41-65 82-65 33 0 61 19 74 47 3-1 7-1 10-1 36 0 65 28 65 63 0 36-29 67-65 67z" fill="#1f2f4d" stroke="#4f8cff" stroke-width="10" stroke-linejoin="round"/>
+  <!-- 播放三角 -->
+  <path d="M222 214v108l92-54z" fill="#e8eaed"/>
+  <!-- 雲端硬碟三色底線 -->
+  <rect x="150" y="372" width="70" height="14" rx="7" fill="#4f8cff"/>
+  <rect x="228" y="372" width="56" height="14" rx="7" fill="#34a853"/>
+  <rect x="292" y="372" width="70" height="14" rx="7" fill="#fbbc04"/>
+</svg>

@@ -72,7 +72,14 @@ export interface PasswordUi {
 }
 
 /** Google 登入畫面 */
-export function googleScreen(opts: { message?: string; busy?: boolean; onLogin: () => void }) {
+export function googleScreen(opts: {
+  message?: string;
+  busy?: boolean;
+  /** 沒網路或 Google 登入元件載入失敗時的說明（提醒使用者可改用離線模式） */
+  offlineHint?: string;
+  onLogin: () => void;
+  onOfflineMode: () => void;
+}) {
   const button = h(
     'button',
     { class: 'primary', disabled: !!opts.busy, onclick: (() => opts.onLogin()) as EventListener },
@@ -83,6 +90,13 @@ export function googleScreen(opts: { message?: string; busy?: boolean; onLogin: 
     h('p', {}, '只會要求「檢視雲端硬碟檔案」的唯讀權限。'),
     button,
     h('p', { class: 'message error', role: 'status' }, opts.message ?? ''),
+    ...(opts.offlineHint ? [h('p', { class: 'offline-hint muted', role: 'status' }, opts.offlineHint)] : []),
+    // 離線模式不需要 Google：只能看已下載的檔案。登入失敗或沒網路時這是唯一的出路，所以一律顯示
+    h(
+      'button',
+      { class: 'offline-mode', disabled: !!opts.busy, onclick: (() => opts.onOfflineMode()) as EventListener },
+      '離線模式（只看已下載的檔案）',
+    ),
   );
 }
 
@@ -100,8 +114,9 @@ export function deniedScreen(onRetry: () => void) {
 }
 
 /** 主畫面：頂端列、重新連線提示，其餘空間（content）交給資料夾瀏覽器 */
-export function homeScreen(opts: { onLogout: () => void }) {
+export function homeScreen(opts: { onLogout: () => void; offlineMode?: boolean }) {
   const banner = h('div', { class: 'banner', hidden: true });
+  const installBtn = h('button', { class: 'install-btn', hidden: true }, '安裝到主畫面');
   const content = h('div', { class: 'home-content' });
   const root = h(
     'section',
@@ -113,8 +128,10 @@ export function homeScreen(opts: { onLogout: () => void }) {
       h(
         'div',
         { class: 'topbar-actions' },
+        installBtn,
+        h('a', { class: 'offline-link', href: '#/offline' }, '⬇️ 離線'),
         h('a', { class: 'settings-link', href: '#/settings' }, '⚙️ 設定'),
-        h('button', { onclick: (() => opts.onLogout()) as EventListener }, '登出'),
+        h('button', { onclick: (() => opts.onLogout()) as EventListener }, opts.offlineMode ? '鎖定' : '登出'),
       ),
     ),
     banner,
@@ -124,6 +141,7 @@ export function homeScreen(opts: { onLogout: () => void }) {
   return {
     root,
     content,
+    installBtn,
     /** 顯示「需要重新連線」提示（靜默更新 token 失敗時） */
     showReconnect(onReconnect: () => void, text = 'Google 連線已過期，請點一下重新連線。') {
       banner.replaceChildren(

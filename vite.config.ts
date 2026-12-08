@@ -51,6 +51,8 @@ export default defineConfig(({ mode }) => {
       target: 'es2022',
       // 不產生 source map，避免把原始碼結構公開在網站上
       sourcemap: false,
+      // 產生 dist/.vite/manifest.json：Service Worker 建置時靠它得知所有頁面檔案，用來預先快取
+      manifest: true,
       // Service Worker 另外用 vite.sw.config.ts 建置（接在這次建置之後），
       // 這樣它可以自由 import 共用程式，又不會被 rollup 拆成多個檔案
     },

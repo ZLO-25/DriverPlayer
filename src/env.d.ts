@@ -10,3 +10,7 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+// vite.sw.config.ts 建置 Service Worker 時用 define 注入（頁面端不會用到）
+declare const __SHELL_FILES__: readonly string[];
+declare const __SHELL_VERSION__: string;

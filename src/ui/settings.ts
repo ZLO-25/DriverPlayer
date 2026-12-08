@@ -7,9 +7,12 @@
  */
 import { CONFIG } from '../config';
 import { detectNetwork, networkLabel } from '../preload/policy';
+import { removeAllDownloads } from '../offline/downloader';
+import { offlineUsedBytes } from '../offline/store';
 import { clearCache, onPreloadStatus, requestCacheStats, setCacheLimit } from '../sw/register';
 import type { CacheStats } from '../shared/messages';
 import { h } from './dom';
+import { fmtBytes } from './format';
 
 const GB = 1024 ** 3;
 
@@ -18,11 +21,6 @@ export interface SettingsPage {
   destroy(): void;
 }
 
-function fmtBytes(n: number): string {
-  if (n >= GB) return `${(n / GB).toFixed(2)} GB`;
-  if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB`;
-  return `${Math.round(n / 1024)} KB`;
-}
 
 export function createSettings(): SettingsPage {
   const limitInput = h('input', {
@@ -40,6 +38,8 @@ export function createSettings(): SettingsPage {
   const network = h('p', { class: 'network-mode' }, networkLabel(detectNetwork()));
   const preloadLine = h('p', { class: 'preload-status muted' }, '預載：尚未開始');
   const clearBtn = h('button', { class: 'clear-cache' }, '清除快取');
+  const offlineUsage = h('p', { class: 'offline-usage' }, '離線檔案佔用：讀取中…');
+  const offlineClearBtn = h('button', { class: 'offline-clear' }, '刪除所有離線檔案');
 
   let destroyed = false;
   let limitDirty = false;
@@ -66,6 +66,15 @@ export function createSettings(): SettingsPage {
       }
     } catch {
       siteUsage.textContent = '瀏覽器不提供儲存空間估算';
+    }
+  }
+
+  async function refreshOffline() {
+    try {
+      const used = await offlineUsedBytes();
+      if (!destroyed) offlineUsage.textContent = `離線檔案佔用：${fmtBytes(used)}`;
+    } catch {
+      if (!destroyed) offlineUsage.textContent = '這個瀏覽器不支援離線儲存';
     }
   }
 
@@ -108,6 +117,28 @@ export function createSettings(): SettingsPage {
     clearBtn.textContent = '清除快取';
   }
 
+  // 刪除所有離線檔案同樣用兩段式確認（刪掉要重新下載，所以不能一點就刪）
+  let offlineTimer: number | undefined;
+  function disarmOffline() {
+    window.clearTimeout(offlineTimer);
+    offlineClearBtn.classList.remove('armed');
+    offlineClearBtn.textContent = '刪除所有離線檔案';
+  }
+  offlineClearBtn.addEventListener('click', () => {
+    if (!offlineClearBtn.classList.contains('armed')) {
+      offlineClearBtn.classList.add('armed');
+      offlineClearBtn.textContent = '再按一次確認刪除';
+      offlineTimer = window.setTimeout(disarmOffline, 4000);
+      return;
+    }
+    disarmOffline();
+    offlineClearBtn.disabled = true;
+    void removeAllDownloads().then(() => {
+      offlineClearBtn.disabled = false;
+      void refreshOffline();
+    });
+  });
+
   const persistBtn = h('button', {
     onclick: (() => {
       void navigator.storage?.persist?.().then(() => refresh());
@@ -119,7 +150,10 @@ export function createSettings(): SettingsPage {
   const offPreload = onPreloadStatus((s) => {
     preloadLine.textContent = `預載：排隊 ${s.queued}・進行中 ${s.active}・已完成 ${s.done}`;
   });
-  const timer = window.setInterval(() => void refresh(), 3000);
+  const timer = window.setInterval(() => {
+    void refresh();
+    void refreshOffline();
+  }, 3000);
 
   const root = h(
     'section',
@@ -145,6 +179,14 @@ export function createSettings(): SettingsPage {
     h(
       'div',
       { class: 'panel stack' },
+      h('h3', {}, '離線下載'),
+      offlineUsage,
+      h('p', { class: 'muted' }, '離線檔案存在這台裝置的瀏覽器私有空間，與上面的快取各自計算；刪除後要重新下載。'),
+      h('div', { class: 'inline' }, offlineClearBtn),
+    ),
+    h(
+      'div',
+      { class: 'panel stack' },
       h('h3', {}, '預載'),
       h('p', { class: 'muted' }, '目前偵測到的網路：'),
       network,
@@ -158,6 +200,7 @@ export function createSettings(): SettingsPage {
   );
 
   void refresh();
+  void refreshOffline();
 
   return {
     root,
@@ -165,6 +208,7 @@ export function createSettings(): SettingsPage {
       destroyed = true;
       window.clearInterval(timer);
       window.clearTimeout(confirmTimer);
+      window.clearTimeout(offlineTimer);
       offPreload();
       root.remove();
     },

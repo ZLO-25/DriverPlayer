@@ -24,6 +24,8 @@ import {
 import { fetchDriveRange, type DriveFailure } from './drive';
 import { addNetBytes, addServedBytes, beginStream, markActivity } from './stats';
 import { broadcast, isUnlocked } from './token';
+import { openOfflineFile } from '../offline/store';
+import { getDownload } from '../shared/offlineDb';
 
 /** 目前進行中的串流；鎖定時要全部中止 */
 const liveControllers = new Set<AbortController>();
@@ -47,6 +49,11 @@ function parseRange(header: string | null): { start: number; end: number | null 
 export async function handleStream(request: Request, fileId: string): Promise<Response> {
   // 鎖定中不提供任何內容（包含快取）
   if (!(await isUnlocked())) return errorResponse(401, 'locked');
+
+  // 已離線下載完成的檔案：直接從 OPFS 回應，完全不需要網路與 token（甚至優先於快取）
+  const offline = await serveOffline(request, fileId);
+  if (offline) return offline;
+
   await ready().catch(() => {});
 
   const range = parseRange(request.headers.get('Range'));
@@ -67,6 +74,36 @@ export async function handleStream(request: Request, fileId: string): Promise<Re
   });
   if (meta.mimeType) headers.set('Content-Type', meta.mimeType);
   return new Response(createBody(request.signal, fileId, meta.size, range.start, end), { status: 206, headers });
+}
+
+// ── 離線檔案：從 OPFS 讀 ───────────────────────────────────
+
+/** 檔案已離線下載完成且實體檔案完整時回應 Range；否則回 null，交給原本的串流流程 */
+async function serveOffline(request: Request, fileId: string): Promise<Response | null> {
+  let rec;
+  try {
+    rec = await getDownload(fileId);
+  } catch {
+    return null;
+  }
+  if (!rec || rec.status !== 'done') return null;
+  const range = parseRange(request.headers.get('Range'));
+  if (!range) return null;
+  const file = await openOfflineFile(fileId);
+  // 檔案長度和紀錄不一致（被瀏覽器清掉一部分或寫到一半）就不能當作完整檔案
+  if (!file || file.size !== rec.size || file.size <= 0) return null;
+  if (range.start >= file.size) {
+    return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${file.size}` } });
+  }
+  const end = Math.min(range.end ?? file.size - 1, file.size - 1);
+  if (end < range.start) return errorResponse(416, 'bad range');
+  const headers = new Headers({
+    'Accept-Ranges': 'bytes',
+    'Content-Range': `bytes ${range.start}-${end}/${file.size}`,
+    'Content-Length': String(end - range.start + 1),
+    'Content-Type': rec.mimeType || 'application/octet-stream',
+  });
+  return new Response(file.slice(range.start, end + 1), { status: 206, headers });
 }
 
 // ── 不知道總長度：照舊轉送，順便存快取 ─────────────────────

@@ -15,6 +15,10 @@
  *   主畫面：資料夾瀏覽 + 播放（Service Worker 串流）
  *   主畫面期間：閒置 30 分鐘 ──▶ 清 token、回密碼門
  *              按登出       ──▶ 撤銷 token、回密碼門
+ *
+ *   離線模式（第 5 階段）：密碼門通過後，Google 登入畫面可選「離線模式」，
+ *   不登入 Google、沒有 token，只顯示離線頁（#/offline）播放已下載的檔案。
+ *   沒網路或 Google 登入元件載入失敗時，登入畫面會多一行提示。
  */
 import './style.css';
 import { missingSecrets } from './config';
@@ -23,6 +27,7 @@ import { startIdleLock, stopIdleLock } from './auth/idleLock';
 import {
   AuthError,
   clearToken,
+  gisLoadFailed,
   onTokenEvent,
   preloadGis,
   requestToken,
@@ -36,7 +41,12 @@ import { clearDriveCache } from './drive/api';
 import { onRouteChange, parseHash, resetRoute } from './router';
 import { cancelFolderPreload, startFolderPreload } from './preload/policy';
 import { createSettings, type SettingsPage } from './ui/settings';
-import { initServiceWorker, setSessionUnlocked } from './sw/register';
+import { createOfflinePage, type OfflinePage } from './ui/offline';
+import { initServiceWorker, onSwUpdate, setSessionUnlocked } from './sw/register';
+import { recoverDownloads, setDownloaderEnabled } from './offline/downloader';
+import { onInstallAvailable, promptInstall } from './pwa/install';
+import { h } from './ui/dom';
+import { offlineHash } from './router';
 import {
   checkingScreen,
   configMissingScreen,
@@ -81,6 +91,11 @@ function showPassword(notice?: string) {
       if (result.ok) {
         window.clearInterval(countdown);
         beginSession();
+        // 沒網路就不必白等 Google：直接到登入畫面，上面有「離線模式」按鈕
+        if (!navigator.onLine) {
+          showGoogle();
+          return;
+        }
         // 剛按下「進入」還算使用者操作，瀏覽器允許此時開出 Google 視窗
         void login({ fromPasswordGate: true });
         return;
@@ -120,12 +135,17 @@ function showPassword(notice?: string) {
 // ── 工作階段（解鎖之後） ────────────────────────────────
 
 function teardownBrowser() {
+  setDownloaderEnabled(false); // token 要消失了：暫停進行中的下載（排隊中的保留）
   currentBrowser?.destroy(); // 同時停掉播放器與串流
   currentBrowser = null;
   offRoute?.();
   offRoute = null;
   currentSettings?.destroy();
   currentSettings = null;
+  currentOffline?.destroy();
+  currentOffline = null;
+  offInstall?.();
+  offInstall = null;
   cancelFolderPreload();
   clearDriveCache(); // 檔名等 metadata 不留在記憶體
   resetRoute();
@@ -135,6 +155,7 @@ function beginSession() {
   // 註冊 Service Worker；token 要等登入後才會透過事件交給它
   setSessionUnlocked(true); // 告訴 SW 密碼門已通過，之後才會提供串流與快取內容
   void initServiceWorker();
+  void recoverDownloads().catch(() => {}); // 上次頁面被關掉而中斷的下載改標為「已暫停」
   startIdleLock(() => {
     // 閒置 30 分鐘：token 只清掉不撤銷（回來輸入密碼後可以靜默取回）
     teardownBrowser();
@@ -156,9 +177,37 @@ async function endSession(notice?: string) {
 
 // ── Google 登入 ────────────────────────────────────────
 
-function showGoogle(message?: string, busy = false) {
-  mount(app, googleScreen({ message, busy, onLogin: () => void login({ fromPasswordGate: false }) }));
-  preloadGis();
+let googleScreenSeq = 0;
+
+function offlineHintText(): string | undefined {
+  if (!navigator.onLine) return '目前沒有網路連線，無法登入 Google。可以改用離線模式播放已下載的檔案。';
+  if (gisLoadFailed()) return '無法載入 Google 登入元件。可以改用離線模式播放已下載的檔案。';
+  return undefined;
+}
+
+function showGoogle(message?: string, busy = false, skipPreload = false) {
+  const seq = ++googleScreenSeq;
+  mount(
+    app,
+    googleScreen({
+      message,
+      busy,
+      offlineHint: offlineHintText(),
+      onLogin: () => void login({ fromPasswordGate: false }),
+      onOfflineMode: () => enterOfflineMode(),
+    }),
+  );
+  if (skipPreload) return;
+  // 登入元件載入失敗時補上離線提示（只重畫一次，不再重新載入，避免無限循環）
+  preloadGis(() => {
+    if (seq === googleScreenSeq && !busy) showGoogle(message, false, true);
+  });
+}
+
+/** 離線模式：不登入 Google，直接進主畫面看已下載的檔案 */
+function enterOfflineMode() {
+  googleScreenSeq++;
+  showHome(true);
 }
 
 function describeAuthError(err: unknown): string {
@@ -203,26 +252,61 @@ async function login({ fromPasswordGate }: { fromPasswordGate: boolean }) {
 let unsubscribeToken: (() => void) | null = null;
 let currentBrowser: Browser | null = null;
 let currentSettings: SettingsPage | null = null;
+let currentOffline: OfflinePage | null = null;
+let offInstall: (() => void) | null = null;
 let offRoute: (() => void) | null = null;
 let persistRequested = false;
 
-function showHome() {
-  const home = homeScreen({ onLogout: () => void endSession('已登出，Google 授權已撤銷。') });
+function showHome(offlineMode = false) {
+  const home = homeScreen({
+    offlineMode,
+    onLogout: () => void endSession(offlineMode ? '已鎖定。' : '已登出，Google 授權已撤銷。'),
+  });
   mount(app, home.root);
   currentBrowser?.destroy();
-  currentBrowser = createBrowser({
-    onFolderEntered: (_id, items) => startFolderPreload(items),
-    onFolderLeft: cancelFolderPreload,
-  });
-  home.content.append(currentBrowser.root);
+  currentBrowser = null;
+  // 離線模式沒有 token，不建立資料夾瀏覽器（它每個動作都需要呼叫 Drive）
+  if (!offlineMode) {
+    currentBrowser = createBrowser({
+      onFolderEntered: (_id, items) => startFolderPreload(items),
+      onFolderLeft: cancelFolderPreload,
+    });
+    home.content.append(currentBrowser.root);
+  }
+  setDownloaderEnabled(!offlineMode); // 有登入才會下載；離線模式不會
 
-  // #/settings 顯示設定頁、隱藏資料夾瀏覽器（瀏覽器本身仍會依網址停掉播放與預載）
+  // 「安裝到主畫面」按鈕：瀏覽器判定可安裝時才顯示
+  offInstall?.();
+  offInstall = onInstallAvailable((ok) => (home.installBtn.hidden = !ok));
+  home.installBtn.addEventListener('click', () => void promptInstall());
+
+  // 離線模式的提示：停在資料夾等需要 Google 的網址時顯示
+  const notice = h(
+    'div',
+    { class: 'offline-notice banner' },
+    h('span', {}, '離線模式：只能播放已下載的檔案'),
+    h('a', { href: offlineHash() }, '前往離線清單'),
+  );
+  notice.hidden = true;
+  if (offlineMode) {
+    home.content.append(notice);
+    const r = parseHash().name;
+    // 預設落在離線清單，不要停在需要 Google 的起始頁
+    if (r !== 'offline' && r !== 'settings') history.replaceState(null, '', `${location.pathname}${location.search}${offlineHash()}`);
+  }
+
+  // #/settings、#/offline 顯示對應頁面、隱藏資料夾瀏覽器（瀏覽器本身仍會依網址停掉播放與預載）
   offRoute?.();
   currentSettings?.destroy();
   currentSettings = null;
+  currentOffline?.destroy();
+  currentOffline = null;
   const showRoute = () => {
-    const onSettings = parseHash().name === 'settings';
-    currentBrowser!.root.hidden = onSettings;
+    const name = parseHash().name;
+    const onSettings = name === 'settings';
+    const onOffline = name === 'offline';
+    if (currentBrowser) currentBrowser.root.hidden = onSettings || onOffline;
+    notice.hidden = !offlineMode || onSettings || onOffline;
     if (onSettings && !currentSettings) {
       currentSettings = createSettings();
       home.content.append(currentSettings.root);
@@ -230,9 +314,17 @@ function showHome() {
       currentSettings.destroy();
       currentSettings = null;
     }
+    if (onOffline && !currentOffline) {
+      currentOffline = createOfflinePage({ offlineMode });
+      home.content.append(currentOffline.root);
+    } else if (!onOffline && currentOffline) {
+      currentOffline.destroy();
+      currentOffline = null;
+    }
   };
   offRoute = onRouteChange(showRoute);
   showRoute();
+  if (offlineMode) return; // 以下都是需要 Google token 的部分
 
   // 第一次成功登入後靜默要求「永久保存」，瀏覽器空間不足時才不會自動清掉快取；被拒絕也不影響使用
   if (!persistRequested) {
@@ -260,5 +352,19 @@ function showHome() {
     }
   });
 }
+
+// 新版 Service Worker 接手後，頁面還在跑舊程式：小提示讓使用者自己決定何時重新整理（避免打斷播放）
+function showUpdateBanner() {
+  if (document.querySelector('.update-banner')) return;
+  document.body.append(
+    h(
+      'div',
+      { class: 'update-banner', role: 'status' },
+      h('span', {}, '有新版本，重新整理即可更新'),
+      h('button', { class: 'primary', onclick: (() => location.reload()) as EventListener }, '重新整理'),
+    ),
+  );
+}
+onSwUpdate(showUpdateBanner);
 
 start();

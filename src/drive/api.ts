@@ -19,6 +19,8 @@ export class DriveError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** 403 時 Drive 回的原因代碼（例如 cannotDownloadAbusiveFile），其他情況為空字串 */
+    public reason = '',
   ) {
     super(message);
   }
@@ -57,12 +59,22 @@ export async function driveFetch(path: string, init: RequestInit = {}): Promise<
     res = await send();
   }
   if (!res.ok) {
+    // 403 要讀出原因：下載器需要分辨「被標記為可疑檔案」（可確認後重試）與一般沒權限
+    let reason = '';
+    if (res.status === 403) {
+      try {
+        const json = (await res.json()) as { error?: { message?: string; errors?: { reason?: string }[] } };
+        reason = [...(json.error?.errors ?? []).map((x) => x.reason ?? ''), json.error?.message ?? ''].join(' ');
+      } catch {
+        /* 不是 JSON 就沒有原因 */
+      }
+    }
     const msg =
       res.status === 401 ? 'Google 連線已過期，請重新連線'
       : res.status === 403 ? '沒有權限讀取這個項目（403）'
       : res.status === 404 ? '找不到這個項目（404）'
       : `Google 雲端硬碟回應錯誤（${res.status}）`;
-    throw new DriveError(res.status, msg);
+    throw new DriveError(res.status, msg, reason);
   }
   return res;
 }

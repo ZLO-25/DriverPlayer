@@ -8,7 +8,15 @@ async function openFile(page, folder, id) {
   await page.waitForSelector(M, { timeout: 15000 });
 }
 async function waitPlaying(page, minTime = 0.3, timeout = 15000) {
-  await page.waitForFunction((t) => { const m = document.querySelector('.player .media'); return m && !m.paused && m.currentTime > t; }, minTime, { timeout });
+  try {
+    await page.waitForFunction((t) => { const m = document.querySelector('.player .media'); return m && !m.paused && m.currentTime > t; }, minTime, { timeout });
+  } catch (e) {
+    // 失敗時印出播放器狀態，方便找原因
+    const st = await page.$eval('.player .media', (m) => ({ src: m.getAttribute('src'), rs: m.readyState, ns: m.networkState, paused: m.paused, t: m.currentTime, err: m.error && m.error.code, buf: [...Array(m.buffered.length)].map((_, i) => [m.buffered.start(i).toFixed(1), m.buffered.end(i).toFixed(1)]) })).catch(() => null);
+    const ui = await page.textContent('.player').catch(() => '');
+    const log = (await L.driveLog()).slice(-5).map((x) => [x.path.split('/').pop(), x.range, x.status, x.aborted]);
+    throw new Error(`${e.message.split('\n')[0]} | ${JSON.stringify(st)} | ${ui.slice(0, 200)} | ${JSON.stringify(log)}`);
+  }
 }
 const cur = (page) => page.$eval(M, (m) => m.currentTime);
 

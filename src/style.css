@@ -266,3 +266,53 @@ a { color: var(--accent); }
 .player .resume-note button { margin-left: 8px; padding: 4px 10px; }
 .player .shortcut-help { margin-top: 8px; font-size: 0.8rem; }
 .player video::cue { font-size: 1.1em; }
+
+/* ── 第 5 階段：離線下載、PWA ─────────────────────────── */
+.row-wrap { display: flex; align-items: center; border-bottom: 1px solid #262c35; }
+.row-wrap:last-child { border-bottom: 0; }
+.row-wrap .row { flex: 1; min-width: 0; border-bottom: 0; }
+.row-wrap { flex-wrap: wrap; }
+.dl-btn { flex: none; min-width: 56px; margin-right: 8px; padding: 8px 10px; }
+.dl-confirm {
+  flex-basis: 100%;
+  padding: 10px 14px 14px;
+  background: #161b22;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dl-confirm p { margin: 0; }
+.dl-confirm .inline, .offline-page .inline { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.dl-confirm .message { min-height: 0; }
+
+.offline-page h2 { margin: 0 0 8px; }
+.offline-page p { margin: 0 0 8px; }
+.dl-list { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
+.dl-item { padding: 12px 14px; border-bottom: 1px solid #262c35; display: flex; flex-direction: column; gap: 8px; }
+.dl-item:last-child { border-bottom: 0; }
+.dl-item.active { background: #1f2f4d; }
+.dl-title { display: flex; gap: 8px; overflow-wrap: anywhere; }
+.dl-progress { height: 8px; border-radius: 4px; background: #0d1014; overflow: hidden; }
+.dl-bar { height: 100%; width: 0; background: var(--accent); transition: width 0.2s; }
+.dl-item[data-status='done'] .dl-bar { background: #34a853; }
+.dl-item[data-status='error'] .dl-bar { background: var(--error); }
+.dl-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 0.85rem; flex-wrap: wrap; }
+button.armed { background: #6b2323; border-color: #a33; }
+
+.install-btn[hidden], .offline-notice[hidden] { display: none; }
+.offline-hint { margin: 12px 0 0; }
+button.offline-mode { width: 100%; margin-top: 12px; }
+.update-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: #1f2f4d;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
