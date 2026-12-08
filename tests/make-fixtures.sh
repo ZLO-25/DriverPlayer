@@ -15,4 +15,5 @@ $F -f lavfi -i sine=frequency=350 -t 60 -c:a aac song.m4a
 $F -f lavfi -i sine=frequency=370 -t 30 song.flac
 $F -f lavfi -i sine=frequency=390 -t 10 song.wav
 printf '1\n00:00:01,000 --> 00:00:04,000\n第一行字幕\n\n2\n00:00:05,000 --> 00:00:08,500\nSecond line <i>italic</i>\n' > sub.srt
+printf '1\r\n00:00:01,000 --> 00:00:04,000\r\n繁體中文字幕測試\r\n\r\n2\r\n00:00:05,000 --> 00:00:08,000\r\n第二句\r\n' | iconv -f utf-8 -t big5 > sub_big5.srt
 echo "fixtures ready in $OUT"

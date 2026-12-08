@@ -17,7 +17,7 @@
 /// <reference lib="webworker" />
 import type { CacheStats, PageToSw } from '../shared/messages';
 import { clearAll, flush, ready, setFileMeta, setLimit, stats } from './chunkCache';
-import { cancelPreload, startPreload } from './preload';
+import { cancelPreload, preloadNext, startPreload } from './preload';
 import { abortAllStreams, handleStream } from './stream';
 import { setToken, setUnlocked } from './token';
 
@@ -54,6 +54,9 @@ self.addEventListener('message', (e: ExtendableMessageEvent) => {
       break;
     case 'preload':
       e.waitUntil(startPreload(msg));
+      break;
+    case 'preload-next':
+      e.waitUntil(preloadNext(msg));
       break;
     case 'cancel-preload':
       cancelPreload();

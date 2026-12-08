@@ -75,3 +75,19 @@ export function startFolderPreload(items: BrowseItem[]) {
 export function cancelFolderPreload() {
   void sendToSw({ type: 'cancel-preload' });
 }
+
+/**
+ * 播到一定比例時預載「下一個」播放項目：開頭大小跟著目前的網路模式走（行動網路省流量）。
+ * SW 會把這份工作插在佇列最前面，並等播放的緩衝滿了才真的下載。
+ */
+export function preloadNextFile(file: { id: string; size?: string; mimeType: string }) {
+  const size = Number(file.size);
+  if (!(size > 0)) return;
+  const wifi = detectNetwork().mode === 'wifi';
+  void sendToSw({
+    type: 'preload-next',
+    file: { fileId: file.id, size, mimeType: file.mimeType },
+    headBytes: wifi ? CONFIG.preload.wifiHeadBytes : CONFIG.preload.cellularHeadBytes,
+    tailBytes: CONFIG.preload.tailBytes,
+  });
+}

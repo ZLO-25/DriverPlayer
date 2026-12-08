@@ -27,6 +27,8 @@ export type PageToSw =
   /** 取代先前的預載佇列（進入另一個資料夾就會取消舊資料夾的預載） */
   | { type: 'preload'; files: FileMeta[]; headBytes: number; tailBytes: number; maxConcurrent: number }
   | { type: 'cancel-preload' }
+  /** 播到一定比例時預載「下一個」：工作插在佇列最前面，不取消資料夾預載；仍會對播放讓路 */
+  | { type: 'preload-next'; file: FileMeta; headBytes: number; tailBytes: number }
   /** 以下三個若附帶 MessagePort，SW 會用最新的 CacheStats 回覆 */
   | { type: 'set-cache-limit'; bytes: number }
   | { type: 'clear-cache' }

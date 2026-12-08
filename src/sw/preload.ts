@@ -86,17 +86,36 @@ export async function startPreload(opts: {
   if (gen !== generation) return;
   maxConcurrent = Math.max(1, Math.min(6, Math.floor(opts.maxConcurrent) || CONFIG.preload.maxConcurrent));
 
+  queue = buildJobs(opts.files, opts.headBytes, opts.tailBytes);
+  scheduleStatus();
+  void pump();
+}
+
+/** 每個檔案切成「開頭」與「結尾」兩段（略過已快取的區塊） */
+function buildJobs(files: FileMeta[], headBytes: number, tailBytes: number): Job[] {
   const jobs: Job[] = [];
-  for (const f of opts.files) {
+  for (const f of files) {
     if (!(f.size > 0)) continue;
     setFileMeta(f);
     const total = chunkCount(f.size);
-    const headLast = Math.min(total - 1, Math.ceil(Math.min(opts.headBytes, f.size) / CHUNK) - 1);
-    const tailFirst = Math.max(0, Math.floor((f.size - opts.tailBytes) / CHUNK));
+    const headLast = Math.min(total - 1, Math.ceil(Math.min(headBytes, f.size) / CHUNK) - 1);
+    const tailFirst = Math.max(0, Math.floor((f.size - tailBytes) / CHUNK));
     if (headLast >= 0) jobs.push(...splitUncached(f.fileId, f.size, 0, headLast));
-    if (opts.tailBytes > 0 && tailFirst > headLast) jobs.push(...splitUncached(f.fileId, f.size, tailFirst, total - 1));
+    if (tailBytes > 0 && tailFirst > headLast) jobs.push(...splitUncached(f.fileId, f.size, tailFirst, total - 1));
   }
-  queue = jobs;
+  return jobs;
+}
+
+/**
+ * 預載「下一個」播放項目：插到佇列最前面，但不取消資料夾預載（不動 generation）。
+ * 同一個檔案若已在佇列裡就先移掉舊工作，避免重複下載；進行中的請求不受影響。
+ * 這時使用者正在播放，pump() 會因為 isPlaybackBusy 而等到瀏覽器緩衝滿了、讀取暫停時才真的下載。
+ */
+export async function preloadNext(opts: { file: FileMeta; headBytes: number; tailBytes: number }) {
+  await ready();
+  const jobs = buildJobs([opts.file], opts.headBytes, opts.tailBytes);
+  if (jobs.length === 0) return;
+  queue = [...jobs, ...queue.filter((j) => j.fileId !== opts.file.fileId)];
   scheduleStatus();
   void pump();
 }

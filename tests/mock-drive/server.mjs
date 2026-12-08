@@ -31,6 +31,7 @@ const TREE = [
   ['v_webm', '第1集.webm', 'video/webm', 'f_movies', 'clip.webm'],
   ['s_webm', '第1集.srt', 'application/x-subrip', 'f_movies', 'sub.srt'],
   ['v_hevc', 'HEVC 測試.mp4', 'video/mp4', 'f_movies', 'hevc.mp4'],
+  ['s_mkv', 'clip.zh-TW.srt', 'application/x-subrip', 'f_movies', 'sub_big5.srt'],
   ['v_mkv', 'clip.mkv', 'application/octet-stream', 'f_movies', 'clip_h264.mkv'],
   ['x_doc', '說明.pdf', 'application/pdf', 'f_movies', 'song.wav'],
   ['a_mp3', '01 song.mp3', 'audio/mpeg', 'f_music', 'song.mp3'],

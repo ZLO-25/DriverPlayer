@@ -8,6 +8,10 @@ import type { DriveFile } from '../drive/api';
 import { extensionOf } from '../drive/mediaTypes';
 import { h } from '../ui/dom';
 import { ensureController, onSwEvent } from '../sw/register';
+import { preloadNextFile } from '../preload/policy';
+import { attachMediaSession } from './mediaSession';
+import { clearPosition, getResumePosition, savePosition } from './resume';
+import { loadSubtitleUrl, type SubtitleCandidate } from './subtitles';
 
 export interface Player {
   root: HTMLElement;
@@ -18,6 +22,14 @@ export interface Player {
 const MEDIA_ERR_NETWORK = 2;
 const MEDIA_ERR_DECODE = 3;
 const MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
+
+function formatClock(sec: number): string {
+  const t = Math.max(0, Math.floor(sec));
+  const hh = Math.floor(t / 3600);
+  const mm = Math.floor((t % 3600) / 60);
+  const ss = String(t % 60).padStart(2, '0');
+  return hh > 0 ? `${hh}:${String(mm).padStart(2, '0')}:${ss}` : `${mm}:${ss}`;
+}
 
 const driveUrl = (id: string) => `https://drive.google.com/file/d/${encodeURIComponent(id)}/view`;
 
@@ -49,6 +61,15 @@ function unsupportedReason(ext: string): string {
 export function createPlayer(opts: {
   file: DriveFile;
   kind: 'video' | 'audio';
+  /** 目前資料夾名稱（鎖定畫面顯示用，不知道就不填） */
+  folderName?: string;
+  /** 播放清單裡的上一個／下一個（沒有就是 null）；清單 = 目前列表的影音檔，依畫面順序 */
+  prev?: DriveFile | null;
+  next?: DriveFile | null;
+  /** 切換到清單裡的另一個檔案（由瀏覽器改網址，上一頁才會正常） */
+  onNavigate: (file: DriveFile) => void;
+  /** 同資料夾內屬於這部影片的字幕檔 */
+  subtitles?: SubtitleCandidate[];
   onClose: () => void;
 }): Player {
   const { file, kind } = opts;
@@ -59,6 +80,44 @@ export function createPlayer(opts: {
     preload: 'auto',
     playsinline: true,
   });
+  const { prev = null, next = null } = opts;
+  const osd = h('div', { class: 'osd', role: 'status', hidden: true });
+  const stage = h('div', { class: 'media-wrap' }, media, osd);
+  // 倍速：記住上次選的，之後每個檔案都套用。defaultPlaybackRate 也要設，因為 load() 會把速度重設成它
+  const rates: readonly number[] = CONFIG.playback.rates;
+  const savedRate = Number(localStorage.getItem('dp.rate'));
+  const initialRate = rates.includes(savedRate) ? savedRate : 1;
+  media.defaultPlaybackRate = initialRate;
+  media.playbackRate = initialRate;
+  media.preservesPitch = true; // 變速不變調
+  const rateSelect = h(
+    'select',
+    { class: 'rate', 'aria-label': '播放速度' },
+    ...rates.map((r) => h('option', { value: String(r) }, `${r}x`)),
+  );
+  rateSelect.value = String(initialRate);
+  const prevBtn = h('button', { class: 'prev', disabled: !prev, title: '上一個' }, '⏮ 上一個');
+  const nextBtn = h('button', { class: 'next', disabled: !next, title: '下一個' }, '下一個 ⏭');
+  const autoNext = h('input', { class: 'autonext', type: 'checkbox' });
+  autoNext.checked = localStorage.getItem('dp.autonext') !== '0'; // 預設開
+  const pipBtn = h('button', { class: 'pip', hidden: true, title: '子母畫面：切到別的 App 或關螢幕時影片可繼續播' }, '子母畫面');
+  const subsBtn = h('button', { class: 'subs-toggle', hidden: true }, '字幕：開');
+  const resumeNote = h('div', { class: 'resume-note', hidden: true });
+  const controls = h(
+    'div',
+    { class: 'player-controls' },
+    prevBtn,
+    nextBtn,
+    h('label', { class: 'rate-label' }, '速度 ', rateSelect),
+    h('label', { class: 'autonext-label' }, autoNext, ' 自動播下一個'),
+    pipBtn,
+    subsBtn,
+  );
+  const help = h(
+    'div',
+    { class: 'shortcut-help muted' },
+    '快捷鍵：空白鍵 播放/暫停 · ← → 快退/快轉 · ↑ ↓ 音量 · F 全螢幕',
+  );
   const speed = h('span', { class: 'speed' }, '');
   const stats = h('div', { class: 'stats' }, '');
   const bufferBar = h('div', { class: 'buffer-bar', role: 'slider', 'aria-label': '播放進度與緩衝' });
@@ -76,7 +135,9 @@ export function createPlayer(opts: {
       h('strong', { class: 'player-title' }, file.name),
       h('button', { onclick: (() => opts.onClose()) as EventListener, 'aria-label': '關閉播放器' }, '✕ 關閉'),
     ),
-    media,
+    stage,
+    controls,
+    resumeNote,
     bufferBar,
     h('div', { class: 'player-status' }, speed, note),
     stats,
@@ -84,6 +145,7 @@ export function createPlayer(opts: {
     stallReason,
     startPlay,
     problem,
+    help,
   );
 
   let destroyed = false;
@@ -121,6 +183,26 @@ export function createPlayer(opts: {
       showProblem(unsupportedReason(ext), { driveLink: true });
     }
   });
+
+  // 續播：metadata 一到就跳到上次的位置（早於開播門檻檢查，門檻量到的才是「續播點」的緩衝）
+  media.addEventListener(
+    'loadedmetadata',
+    () => {
+      const t = getResumePosition(file.id);
+      if (t === null || !Number.isFinite(media.duration) || t >= media.duration - CONFIG.playback.resumeEndGuardSeconds) return;
+      media.currentTime = t;
+      resumeNote.replaceChildren(
+        h('span', {}, `從 ${formatClock(t)} 繼續播放 `),
+        h('button', { class: 'restart', onclick: (() => {
+          clearPosition(file.id);
+          media.currentTime = 0;
+          resumeNote.hidden = true;
+        }) as EventListener }, '從頭播放'),
+      );
+      resumeNote.hidden = false;
+    },
+    { once: true },
+  );
 
   media.addEventListener('loadedmetadata', () => {
     if (kind === 'video' && (media as HTMLVideoElement).videoWidth === 0) {
@@ -329,6 +411,191 @@ export function createPlayer(opts: {
   }, 1000);
   drawStats();
 
+  // ── 第 4 階段：續播、倍速、快捷鍵、播放清單、字幕、鎖定畫面控制 ──────────
+
+  let osdTimer: number | undefined;
+  function showOsd(text: string) {
+    osd.textContent = text;
+    osd.hidden = false;
+    window.clearTimeout(osdTimer);
+    osdTimer = window.setTimeout(() => (osd.hidden = true), 1000);
+  }
+
+  // 位置紀錄：播放中定期記，暫停／拖曳／離開頁面時也記，所以意外關掉分頁最多少 5 秒
+  function savePos() {
+    if (media.ended) return clearPosition(file.id);
+    savePosition(file.id, media.currentTime, media.duration);
+  }
+  const saveTimer = window.setInterval(() => {
+    if (!media.paused) savePos();
+  }, CONFIG.playback.savePositionEveryMs);
+  media.addEventListener('pause', savePos);
+  media.addEventListener('seeked', savePos);
+  media.addEventListener('ended', () => {
+    clearPosition(file.id); // 看完了，下次從頭播
+    if (autoNext.checked && next) opts.onNavigate(next);
+  });
+  const onPageHide = () => savePos();
+  const onVisibility = () => {
+    if (document.visibilityState === 'hidden') savePos();
+  };
+  window.addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVisibility);
+
+  rateSelect.addEventListener('change', () => {
+    const r = Number(rateSelect.value);
+    media.defaultPlaybackRate = r;
+    media.playbackRate = r;
+    try {
+      localStorage.setItem('dp.rate', String(r));
+    } catch {
+      /* 略過 */
+    }
+    showOsd(`${r}x`);
+  });
+  // 原生控制列也能改速度；選單跟著同步（只是顯示，不改寫記憶值）
+  media.addEventListener('ratechange', () => {
+    if (rates.includes(media.playbackRate)) rateSelect.value = String(media.playbackRate);
+  });
+
+  prevBtn.addEventListener('click', () => prev && opts.onNavigate(prev));
+  nextBtn.addEventListener('click', () => next && opts.onNavigate(next));
+  autoNext.addEventListener('change', () => {
+    try {
+      localStorage.setItem('dp.autonext', autoNext.checked ? '1' : '0');
+    } catch {
+      /* 略過 */
+    }
+  });
+
+  // 播到 70% 就先預載下一個，連續播放時換檔不用等
+  let nextPreloaded = false;
+  media.addEventListener('timeupdate', () => {
+    if (nextPreloaded || !next || !(media.duration > 0)) return;
+    if (media.currentTime / media.duration >= CONFIG.playback.nextPreloadAtRatio) {
+      nextPreloaded = true;
+      preloadNextFile(next);
+    }
+  });
+
+  // 子母畫面：Android Chrome 影片在背景會被暫停，PiP 是讓影片繼續播的辦法
+  if (isVideo && document.pictureInPictureEnabled) {
+    pipBtn.hidden = false;
+    pipBtn.addEventListener('click', () => {
+      if (document.pictureInPictureElement === media) void document.exitPictureInPicture().catch(() => {});
+      else void (media as HTMLVideoElement).requestPictureInPicture().catch(() => showOsd('無法開啟子母畫面'));
+    });
+  }
+
+  // 字幕：背景下載，失敗就略過（字幕不是必要功能）
+  const subUrls: string[] = [];
+  let subsOn = true;
+  function applySubs() {
+    for (const t of Array.from(media.textTracks)) t.mode = 'disabled';
+    const first = media.textTracks[0];
+    if (first && subsOn) first.mode = 'showing';
+    subsBtn.textContent = `字幕：${subsOn ? '開' : '關'}`;
+  }
+  if (isVideo && opts.subtitles?.length) {
+    void Promise.all(
+      opts.subtitles.map((c) =>
+        loadSubtitleUrl(c.file).then(
+          (url) => ({ c, url }),
+          () => null,
+        ),
+      ),
+    ).then((results) => {
+      if (destroyed) {
+        for (const r of results) if (r) URL.revokeObjectURL(r.url);
+        return;
+      }
+      let first = true;
+      for (const r of results) {
+        if (!r) continue;
+        subUrls.push(r.url);
+        const attrs: Record<string, string | boolean> = { class: 'sub-track', kind: 'subtitles', src: r.url, label: r.c.label };
+        if (r.c.lang) attrs.srclang = r.c.lang;
+        if (first) attrs.default = true;
+        media.append(h('track', attrs));
+        first = false;
+      }
+      if (subUrls.length > 0) {
+        subsBtn.hidden = false;
+        applySubs();
+      }
+    });
+    subsBtn.addEventListener('click', () => {
+      subsOn = !subsOn;
+      applySubs();
+      showOsd(`字幕：${subsOn ? '開' : '關'}`);
+    });
+  }
+
+  // 快捷鍵：用 capture 先於瀏覽器內建的控制列處理，並 stopImmediatePropagation，避免同一個鍵被套用兩次
+  function onKeydown(ev: KeyboardEvent) {
+    if (destroyed || ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
+    const target = ev.target as HTMLElement | null;
+    const tag = target?.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || target?.isContentEditable) return;
+    const step = CONFIG.playback.seekStepSeconds;
+    const dur = Number.isFinite(media.duration) ? media.duration : Infinity;
+    let handled = true;
+    switch (ev.key) {
+      case ' ':
+        // 焦點在按鈕／連結上時，空白鍵本來就是「按下它」，不要搶
+        if (tag === 'BUTTON' || tag === 'A') return;
+        if (media.paused) {
+          started = true;
+          buffering.hidden = true;
+          startPlay.hidden = true;
+          void media.play().catch(() => showStartButton());
+          showOsd('播放');
+        } else {
+          media.pause();
+          showOsd('暫停');
+        }
+        break;
+      case 'ArrowLeft':
+        media.currentTime = Math.max(0, media.currentTime - step);
+        showOsd(`-${step} 秒`);
+        break;
+      case 'ArrowRight':
+        media.currentTime = Math.min(dur, media.currentTime + step);
+        showOsd(`+${step} 秒`);
+        break;
+      case 'ArrowUp':
+      case 'ArrowDown': {
+        const delta = ev.key === 'ArrowUp' ? CONFIG.playback.volumeStep : -CONFIG.playback.volumeStep;
+        media.muted = false;
+        media.volume = Math.min(1, Math.max(0, Math.round((media.volume + delta) * 100) / 100));
+        showOsd(`音量 ${Math.round(media.volume * 100)}%`);
+        break;
+      }
+      case 'f':
+      case 'F':
+        if (!isVideo) return; // 音訊沒有畫面，全螢幕沒意義
+        if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+        else void stage.requestFullscreen?.().catch(() => {});
+        break;
+      default:
+        handled = false;
+    }
+    if (!handled) return;
+    ev.preventDefault(); // 避免頁面跟著捲動
+    ev.stopImmediatePropagation(); // 避免原生控制列再處理一次
+    touch(); // 這裡攔截了事件，閒置鎖定的監聽器收不到，要自己告知「使用者還在」
+  }
+  document.addEventListener('keydown', onKeydown, true);
+
+  // 鎖定畫面／耳機按鈕控制
+  const detachSession = attachMediaSession({
+    media,
+    title: file.name,
+    artist: opts.folderName,
+    onPrevious: prev ? () => opts.onNavigate(prev) : undefined,
+    onNext: next ? () => opts.onNavigate(next) : undefined,
+  });
+
   // mkv 常回報 '' 或 'maybe' 但實際能播，所以只是註記，仍然嘗試播放
   const guessMime = file.mimeType.startsWith(`${kind}/`) ? file.mimeType : `${kind}/${ext === 'mkv' ? 'x-matroska' : ext}`;
   if (!media.canPlayType(guessMime)) note.textContent = '瀏覽器可能不支援此格式，仍會嘗試播放';
@@ -347,8 +614,18 @@ export function createPlayer(opts: {
     root,
     fileId: file.id,
     destroy() {
+      savePos(); // 先記位置，再停掉播放
       destroyed = true;
       window.clearInterval(statsTimer);
+      window.clearInterval(saveTimer);
+      window.clearTimeout(osdTimer);
+      window.removeEventListener('pagehide', onPageHide);
+      document.removeEventListener('visibilitychange', onVisibility);
+      document.removeEventListener('keydown', onKeydown, true);
+      detachSession();
+      if (document.pictureInPictureElement === media) void document.exitPictureInPicture().catch(() => {});
+      if (document.fullscreenElement === stage) void document.exitFullscreen().catch(() => {});
+      for (const u of subUrls) URL.revokeObjectURL(u);
       offSw();
       media.pause();
       // 移除 src 並 load()，瀏覽器會取消進行中的請求，SW 的 signal 隨之中止 Drive 下載

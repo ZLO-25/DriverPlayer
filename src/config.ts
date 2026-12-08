@@ -102,6 +102,26 @@ export const CONFIG = {
     decodeAheadSeconds: 3,
   },
 
+  /** 播放器操作體驗（第 4 階段）：快轉、音量、倍速、續播、播放清單 */
+  playback: {
+    /** 方向鍵 ←/→ 與鎖定畫面快轉鈕每次跳幾秒 */
+    seekStepSeconds: 10,
+    /** 方向鍵 ↑/↓ 每次調整的音量（0~1） */
+    volumeStep: 0.1,
+    /** 倍速選單的選項 */
+    rates: [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3],
+    /** 播到多少比例時，開始預載「下一個」檔案的開頭與結尾（0.7 = 70%），接著播時才不用等 */
+    nextPreloadAtRatio: 0.7,
+    /** 播放位置少於幾秒就不記（剛點開就關掉，沒有續播價值） */
+    resumeMinSeconds: 5,
+    /** 離結尾不到幾秒視為「已看完」，清掉紀錄，下次從頭播 */
+    resumeEndGuardSeconds: 10,
+    /** 最多記幾個檔案的位置，超過就刪最舊的，避免 localStorage 無限長大 */
+    maxSavedPositions: 500,
+    /** 播放中每隔多久記一次位置（毫秒）；暫停、拖曳、關閉時也會記 */
+    savePositionEveryMs: 5000,
+  },
+
   /** 副檔名清單：Drive 常把 mkv / flac 標成 application/octet-stream，所以不能只看 mimeType */
   media: {
     video: ['mp4', 'm4v', 'mkv', 'webm', 'mov'],

@@ -6,6 +6,7 @@
 import { DriveError, getFile, listFolder, listSharedWithMe, type DriveFile } from '../drive/api';
 import { isVisible, prepareItems, type BrowseItem } from '../drive/mediaTypes';
 import { createPlayer, type Player } from '../player/player';
+import { findSubtitles } from '../player/subtitles';
 import { folderHash, navigate, onRouteChange, parseHash, sharedHash, type Route } from '../router';
 import { h } from './dom';
 
@@ -79,6 +80,7 @@ export function createBrowser(options: BrowserOptions = {}): Browser {
   let player: Player | null = null;
   let listKey: string | null = null; // 目前列表對應的資料夾（'shared' 表示與我共用）
   let items: BrowseItem[] = [];
+  let currentFolderName: string | undefined; // 目前資料夾名稱（麵包屑最後一項），給鎖定畫面顯示
   let seq = 0; // 避免較慢的舊請求蓋掉新畫面
 
   function closePlayer() {
@@ -107,6 +109,12 @@ export function createBrowser(options: BrowserOptions = {}): Browser {
     );
   }
 
+  /** 列表中某個項目的網址（列表連結與播放清單換檔共用） */
+  function hrefFor(route: Extract<Route, { name: 'folder' | 'shared' }>, file: DriveFile, kind: string): string {
+    if (kind === 'folder') return folderHash(file.id);
+    return route.name === 'shared' ? sharedHash(file.id) : folderHash(route.folderId, file.id);
+  }
+
   function renderList(route: Extract<Route, { name: 'folder' | 'shared' }>) {
     const activeId = route.fileId;
     const rows = items.filter((it) => isVisible(it.kind));
@@ -116,12 +124,7 @@ export function createBrowser(options: BrowserOptions = {}): Browser {
     }
     listEl.replaceChildren(
       ...rows.map(({ file, kind }) => {
-        const href =
-          kind === 'folder'
-            ? folderHash(file.id)
-            : route.name === 'shared'
-              ? sharedHash(file.id)
-              : folderHash(route.folderId, file.id);
+        const href = hrefFor(route, file, kind);
         return h(
           'a',
           { class: `row${file.id === activeId ? ' active' : ''}`, href },
@@ -141,7 +144,22 @@ export function createBrowser(options: BrowserOptions = {}): Browser {
     const entry = items.find((it) => it.file.id === fileId);
     if (!entry || (entry.kind !== 'video' && entry.kind !== 'audio')) return;
     const closeHash = route.name === 'shared' ? sharedHash() : folderHash(route.folderId);
-    player = createPlayer({ file: entry.file, kind: entry.kind, onClose: () => navigate(closeHash) });
+    // 播放清單 = 目前列表的影音檔（依畫面順序）
+    const playlist = items.filter((it) => it.kind === 'video' || it.kind === 'audio');
+    const idx = playlist.findIndex((it) => it.file.id === fileId);
+    player = createPlayer({
+      file: entry.file,
+      kind: entry.kind,
+      folderName: currentFolderName,
+      prev: playlist[idx - 1]?.file ?? null,
+      next: playlist[idx + 1]?.file ?? null,
+      onNavigate: (f) => {
+        const target = playlist.find((it) => it.file.id === f.id);
+        if (target) navigate(hrefFor(route, f, target.kind));
+      },
+      subtitles: entry.kind === 'video' ? findSubtitles(entry.file.name, items) : [],
+      onClose: () => navigate(closeHash),
+    });
     playerSlot.replaceChildren(player.root);
   }
 
@@ -158,6 +176,7 @@ export function createBrowser(options: BrowserOptions = {}): Browser {
       if (mySeq !== seq) return;
       items = prepareItems(files);
       listKey = key;
+      currentFolderName = crumbs[crumbs.length - 1]?.label;
       renderCrumbs(crumbs);
       render();
       options.onFolderEntered?.(key, items);
