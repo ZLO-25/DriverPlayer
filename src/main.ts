@@ -12,6 +12,7 @@
  *                                                         ├─ 通過 ──▶ 主畫面
  *                                                         └─ 不通過 ──▶ 撤銷 token、拒絕畫面
  *
+ *   主畫面：資料夾瀏覽 + 播放（Service Worker 串流）
  *   主畫面期間：閒置 30 分鐘 ──▶ 清 token、回密碼門
  *              按登出       ──▶ 撤銷 token、回密碼門
  */
@@ -30,6 +31,10 @@ import {
 } from './auth/google';
 import { fetchSignedInEmail, isEmailAllowed } from './auth/allowlist';
 import { mount } from './ui/dom';
+import { createBrowser, type Browser } from './ui/browser';
+import { clearDriveCache } from './drive/api';
+import { resetRoute } from './router';
+import { initServiceWorker } from './sw/register';
 import {
   checkingScreen,
   configMissingScreen,
@@ -112,10 +117,20 @@ function showPassword(notice?: string) {
 
 // ── 工作階段（解鎖之後） ────────────────────────────────
 
+function teardownBrowser() {
+  currentBrowser?.destroy(); // 同時停掉播放器與串流
+  currentBrowser = null;
+  clearDriveCache(); // 檔名等 metadata 不留在記憶體
+  resetRoute();
+}
+
 function beginSession() {
+  // 註冊 Service Worker；token 要等登入後才會透過事件交給它
+  void initServiceWorker();
   startIdleLock(() => {
     // 閒置 30 分鐘：token 只清掉不撤銷（回來輸入密碼後可以靜默取回）
-    clearToken();
+    teardownBrowser();
+    clearToken(); // 會通知 SW 清除它那份 token
     lockSession();
     showPassword('閒置超過 30 分鐘，已自動鎖定。');
   });
@@ -123,6 +138,7 @@ function beginSession() {
 
 async function endSession(notice?: string) {
   stopIdleLock();
+  teardownBrowser();
   lockSession();
   await revokeAndClear();
   showPassword(notice);
@@ -175,10 +191,15 @@ async function login({ fromPasswordGate }: { fromPasswordGate: boolean }) {
 // ── 主畫面 ──────────────────────────────────────────────
 
 let unsubscribeToken: (() => void) | null = null;
+let currentBrowser: Browser | null = null;
 
 function showHome() {
   const home = homeScreen({ onLogout: () => void endSession('已登出，Google 授權已撤銷。') });
   mount(app, home.root);
+  currentBrowser?.destroy();
+  // 第 3 階段會在這裡接上 onFolderEntered 來預載
+  currentBrowser = createBrowser();
+  home.content.append(currentBrowser.root);
 
   unsubscribeToken?.();
   unsubscribeToken = onTokenEvent((e) => {

@@ -99,25 +99,26 @@ export function deniedScreen(onRetry: () => void) {
   );
 }
 
-/** 主畫面（第 1 階段只有登入狀態與登出；第 2 階段會放資料夾瀏覽） */
+/** 主畫面：頂端列、重新連線提示，其餘空間（content）交給資料夾瀏覽器 */
 export function homeScreen(opts: { onLogout: () => void }) {
   const banner = h('div', { class: 'banner', hidden: true });
+  const content = h('div', { class: 'home-content' });
   const root = h(
     'section',
     { class: 'home' },
     h(
       'header',
       { class: 'topbar' },
-      h('strong', {}, 'DriverPlayer'),
+      h('a', { class: 'brand', href: '#/' }, 'DriverPlayer'),
       h('button', { onclick: (() => opts.onLogout()) as EventListener }, '登出'),
     ),
     banner,
-    h('p', {}, '✅ 已登入，帳號已通過白名單檢查。'),
-    h('p', { class: 'muted' }, '資料夾瀏覽與播放會在第 2 階段加入。'),
+    content,
   );
 
   return {
     root,
+    content,
     /** 顯示「需要重新連線」提示（靜默更新 token 失敗時） */
     showReconnect(onReconnect: () => void, text = 'Google 連線已過期，請點一下重新連線。') {
       banner.replaceChildren(

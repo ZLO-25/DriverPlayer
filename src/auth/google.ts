@@ -148,6 +148,12 @@ export function getAccessToken(): string | null {
   return null;
 }
 
+/** 目前 token 與到期時間（給 Service Worker 橋接用；沒有有效 token 回傳 null） */
+export function getTokenState(): { accessToken: string; expiresAt: number } | null {
+  const t = getAccessToken();
+  return t ? { accessToken: t, expiresAt } : null;
+}
+
 export function setLoginHint(email: string | undefined) {
   loginHint = email;
 }

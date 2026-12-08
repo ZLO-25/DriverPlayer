@@ -27,6 +27,21 @@ export const CONFIG = {
     /** token 到期前幾毫秒就先靜默更新：5 分鐘 */
     refreshBeforeExpiryMs: 5 * 60 * 1000,
   },
+
+  /** Google Drive API（頁面與 Service Worker 共用，所以這個檔案不能用 DOM） */
+  drive: {
+    /** 注意：src/sw/sw.ts 為了維持單一檔案有同樣預設值，改這裡要一起改。測試時可用 VITE_DRIVE_API_BASE 指到本機假伺服器 */
+    apiBase: import.meta.env.VITE_DRIVE_API_BASE || 'https://www.googleapis.com',
+    /** 列資料夾一次抓幾筆（Drive 上限 1000） */
+    pageSize: 1000,
+  },
+
+  /** 副檔名清單：Drive 常把 mkv / flac 標成 application/octet-stream，所以不能只看 mimeType */
+  media: {
+    video: ['mp4', 'm4v', 'mkv', 'webm', 'mov'],
+    audio: ['mp3', 'm4a', 'aac', 'flac', 'wav', 'ogg', 'opus'],
+    subtitle: ['srt', 'vtt'],
+  },
 } as const;
 
 /**

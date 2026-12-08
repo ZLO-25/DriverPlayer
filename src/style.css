@@ -83,3 +83,94 @@ button:disabled { opacity: 0.5; cursor: default; }
   margin-bottom: 16px;
 }
 .banner[hidden] { display: none; }
+
+/* ── 資料夾瀏覽 / 播放器 ───────────────────────────── */
+.brand { color: var(--text); font-weight: 700; text-decoration: none; }
+a { color: var(--accent); }
+
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 12px;
+  min-height: 1.5em;
+  overflow-wrap: anywhere;
+}
+.crumbs .sep { color: var(--muted); }
+.crumbs .current { font-weight: 600; }
+
+.file-list {
+  background: var(--panel);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  min-height: 48px; /* 手機上方便點 */
+  color: var(--text);
+  text-decoration: none;
+  border-bottom: 1px solid #262c35;
+}
+.row:last-child { border-bottom: 0; }
+.row:hover { background: #222831; }
+.row.active { background: #1f2f4d; }
+.row .icon { flex: none; }
+.row .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.row .size { flex: none; color: var(--muted); font-size: 0.85rem; }
+.pad { padding: 16px; margin: 0; }
+
+.player-slot:not(:empty) { margin-bottom: 16px; }
+.player {
+  background: var(--panel);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+.player-head {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.player-title { min-width: 0; overflow-wrap: anywhere; }
+.player .media {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  max-height: 70vh;
+  background: #000;
+  border-radius: 6px;
+}
+.player audio.media { background: transparent; }
+.player-status {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.error-box {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: var(--radius);
+  background: #3a1d1d;
+  color: #ffd6d6;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.error-box[hidden] { display: none; }
+.error-box p { margin: 0; }
+.error-box a { color: #9cc2ff; }
+
+@media (max-width: 480px) {
+  #app { padding-top: 16px; }
+  .row { padding: 12px 10px; }
+}
