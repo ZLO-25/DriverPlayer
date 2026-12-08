@@ -1,0 +1,62 @@
+# 每次 push 到 main（或手動觸發）就自動建置並部署到 GitHub Pages
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# 部署到 Pages 需要的最小權限
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 同時只跑一個部署，新的進來就取消舊的
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      VITE_PASSWORD_HASH: ${{ secrets.VITE_PASSWORD_HASH }}
+      VITE_EMAIL_HASHES: ${{ secrets.VITE_EMAIL_HASHES }}
+      VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # 缺 Secret 就直接失敗，避免部署出一個打不開的網站
+      - name: 檢查 Secrets 是否都已設定
+        run: |
+          missing=0
+          if [ -z "$VITE_PASSWORD_HASH" ]; then echo "::error::缺少 GitHub Secret：VITE_PASSWORD_HASH"; missing=1; fi
+          if [ -z "$VITE_EMAIL_HASHES" ]; then echo "::error::缺少 GitHub Secret：VITE_EMAIL_HASHES"; missing=1; fi
+          if [ -z "$VITE_GOOGLE_CLIENT_ID" ]; then echo "::error::缺少 GitHub Secret：VITE_GOOGLE_CLIENT_ID"; missing=1; fi
+          exit $missing
+
+      - name: 建置
+        run: npm run build
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

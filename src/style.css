@@ -1,0 +1,85 @@
+/* 簡單的深色主題；不用任何 UI 框架 */
+:root {
+  color-scheme: dark;
+  --bg: #111418;
+  --panel: #1b2027;
+  --text: #e8eaed;
+  --muted: #9aa0a6;
+  --accent: #4f8cff;
+  --error: #ff6b6b;
+  --radius: 10px;
+  font-family: system-ui, -apple-system, 'Segoe UI', 'Noto Sans TC', sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+#app {
+  min-height: 100vh;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 10vh 16px 16px;
+}
+
+.card {
+  width: 100%;
+  max-width: 380px;
+  background: var(--panel);
+  border-radius: var(--radius);
+  padding: 24px;
+}
+
+.card h1 { font-size: 1.3rem; margin: 0 0 16px; }
+
+.stack { display: flex; flex-direction: column; gap: 12px; }
+
+input {
+  font: inherit;
+  padding: 12px;
+  border-radius: var(--radius);
+  border: 1px solid #333a44;
+  background: #0d1014;
+  color: var(--text);
+}
+
+button {
+  font: inherit;
+  padding: 10px 16px;
+  border-radius: var(--radius);
+  border: 1px solid #333a44;
+  background: #242a33;
+  color: var(--text);
+  cursor: pointer;
+}
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:disabled { opacity: 0.5; cursor: default; }
+
+.message { min-height: 1.4em; margin: 0; color: var(--muted); }
+.message.error { color: var(--error); }
+.muted { color: var(--muted); }
+
+.home { width: 100%; max-width: 960px; }
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+}
+.banner {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px;
+  border-radius: var(--radius);
+  background: #3a2f12;
+  margin-bottom: 16px;
+}
+.banner[hidden] { display: none; }
