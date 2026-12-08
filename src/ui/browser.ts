@@ -77,9 +77,13 @@ async function buildCrumbs(folderId: string): Promise<Crumb[]> {
 
 export function createBrowser(options: BrowserOptions = {}): Browser {
   const crumbsEl = h('nav', { class: 'crumbs', 'aria-label': '麵包屑' });
+  /**
+   * 播放器的容器。不固定在頁面最上方，而是插在「被點的那一列」正下方，
+   * 這樣點哪個檔案就在哪裡播，不用捲回頂端。
+   */
   const playerSlot = h('div', { class: 'player-slot' });
   const listEl = h('div', { class: 'file-list' });
-  const root = h('div', { class: 'browser' }, crumbsEl, playerSlot, listEl);
+  const root = h('div', { class: 'browser' }, crumbsEl, listEl);
 
   let player: Player | null = null;
   let listKey: string | null = null; // 目前列表對應的資料夾（'shared' 表示與我共用）
@@ -199,34 +203,41 @@ export function createBrowser(options: BrowserOptions = {}): Browser {
       return;
     }
     dlButtons.clear();
-    listEl.replaceChildren(
-      ...rows.map(({ file, kind }) => {
-        const href = hrefFor(route, file, kind);
-        const row = h(
-          'a',
-          { class: `row${file.id === activeId ? ' active' : ''}`, href },
-          h('span', { class: 'icon' }, ICONS[kind as keyof typeof ICONS]),
-          h('span', { class: 'name' }, file.name),
-          kind !== 'folder' && h('span', { class: 'size' }, formatSize(file.size)),
-        );
-        if (kind !== 'video' && kind !== 'audio') return row;
-        // 下載按鈕不能放進 <a>（連結裡不該有按鈕），所以用外層容器把兩者並排
-        const btn = h('button', { class: 'dl-btn', 'aria-label': `下載 ${file.name}` });
-        const wrap = h('div', { class: 'row-wrap' }, row, btn);
-        paintDlButton(btn, dlStates.get(file.id));
-        dlButtons.set(file.id, btn);
-        const folderId = route.name === 'folder' ? route.folderId : undefined;
-        btn.addEventListener('click', () => {
-          const rec = dlStates.get(file.id);
-          if (rec && rec.status !== 'error') {
-            navigate(offlineHash());
-          } else {
-            void openDlConfirm(wrap, file, kind, folderId);
-          }
-        });
-        return wrap;
-      }),
-    );
+    const nodes: HTMLElement[] = [];
+    rows.forEach(({ file, kind }) => {
+      const href = hrefFor(route, file, kind);
+      const row = h(
+        'a',
+        { class: `row${file.id === activeId ? ' active' : ''}`, href },
+        h('span', { class: 'icon' }, ICONS[kind as keyof typeof ICONS]),
+        h('span', { class: 'name' }, file.name),
+        kind !== 'folder' && h('span', { class: 'size' }, formatSize(file.size)),
+      );
+      if (kind !== 'video' && kind !== 'audio') {
+        nodes.push(row);
+        return;
+      }
+      // 下載按鈕不能放進 <a>（連結裡不該有按鈕），所以用外層容器把兩者並排
+      const btn = h('button', { class: 'dl-btn', 'aria-label': `下載 ${file.name}` });
+      const wrap = h('div', { class: 'row-wrap' }, row, btn);
+      paintDlButton(btn, dlStates.get(file.id));
+      dlButtons.set(file.id, btn);
+      const folderId = route.name === 'folder' ? route.folderId : undefined;
+      btn.addEventListener('click', () => {
+        const rec = dlStates.get(file.id);
+        if (rec && rec.status !== 'error') {
+          navigate(offlineHash());
+        } else {
+          void openDlConfirm(wrap, file, kind, folderId);
+        }
+      });
+      nodes.push(wrap);
+      // 正在播放的這一列下方放播放器。
+      // replaceChildren 是同步地「拿走再放回」，瀏覽器只會在元素離開頁面「之後仍不在頁面上」才暫停，
+      // 所以重畫列表時正在播的影片不會中斷。
+      if (file.id === activeId) nodes.push(playerSlot);
+    });
+    listEl.replaceChildren(...nodes);
   }
 
   function syncPlayer(route: Extract<Route, { name: 'folder' | 'shared' }>) {
@@ -254,6 +265,8 @@ export function createBrowser(options: BrowserOptions = {}): Browser {
       onClose: () => navigate(closeHash),
     });
     playerSlot.replaceChildren(player.root);
+    // 播放器出現在被點的那一列下方；只在看不到時才捲動（nearest），不會讓畫面亂跳
+    requestAnimationFrame(() => playerSlot.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
   }
 
   async function loadList(route: Extract<Route, { name: 'folder' | 'shared' }>, key: string, mySeq: number) {

@@ -189,6 +189,33 @@ const cur = (page) => page.$eval(M, (m) => m.currentTime);
       L.assert(await page.$('.pip'), 'no pip');
     });
 
+    await L.check('點列表中間的項目，播放器直接出現在該項目下方（不用捲回頂端）', async () => {
+      await page.setViewportSize({ width: 400, height: 700 }); // 手機大小
+      await page.goto(`${L.APP}#/f/f_many`);
+      await page.waitForSelector('.file-list .row .name >> text=片段 18.mp4');
+      const row = page.locator('.row-wrap', { has: page.locator('.name', { hasText: /^片段 18\.mp4$/ }) });
+      await row.scrollIntoViewIfNeeded();
+      await row.locator('a.row').click();
+      await page.waitForSelector('.player .media');
+      await waitPlaying(page);
+      const pos = await page.evaluate(() => {
+        const slot = document.querySelector('.player-slot');
+        const prev = slot.previousElementSibling;
+        const r = slot.getBoundingClientRect();
+        return { prevName: prev && prev.querySelector('.name')?.textContent, top: r.top, vh: innerHeight, scrollY };
+      });
+      L.assert(pos.prevName === '片段 18.mp4', '播放器上一個元素應是被點的那列：' + pos.prevName);
+      L.assert(pos.top >= 0 && pos.top < pos.vh, '播放器應在畫面內：' + JSON.stringify(pos));
+      // 捲動列表不會中斷播放；換下一個時播放器跟著移到下一列
+      await page.mouse.wheel(0, 600); await page.waitForTimeout(800);
+      L.assert(!(await page.$eval('.player .media', (m) => m.paused)), '捲動後不應暫停');
+      await page.click('.next');
+      await page.waitForFunction(() => document.querySelector('.player-slot')?.previousElementSibling?.querySelector('.name')?.textContent === '片段 19.mp4', null, { timeout: 10000 });
+      await waitPlaying(page);
+      await page.setViewportSize({ width: 1280, height: 720 });
+      return `播放器頂端在畫面 ${Math.round(pos.top)}px 處（捲動位置 ${Math.round(pos.scrollY)}）`;
+    });
+
     await L.check('console 沒有 token 或檔名', async () => {
       const bad = logs.filter((l) => /TOKEN_|第10集|song\.|字幕/.test(l));
       L.assert(bad.length === 0, bad.join('\n'));
