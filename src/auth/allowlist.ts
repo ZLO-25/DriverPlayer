@@ -6,10 +6,10 @@
  *
  * 白名單只存雜湊（建置時注入），所以原始碼和網站上都看不到你的 email。
  */
-import { BUILD_SECRETS } from '../config';
+import { BUILD_SECRETS, CONFIG } from '../config';
 import { normalizeEmail, verifyAgainstHash } from '../crypto';
 
-const ABOUT_URL = 'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)';
+const ABOUT_URL = `${CONFIG.drive.apiBase}/drive/v3/about?fields=user(emailAddress)`;
 
 export async function fetchSignedInEmail(accessToken: string): Promise<string> {
   const res = await fetch(ABOUT_URL, {

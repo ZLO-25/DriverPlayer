@@ -12,5 +12,6 @@
     "isolatedModules": true,
     "skipLibCheck": true
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src", "vite.config.ts", "vite.sw.config.ts", "vite.shared.ts", "scripts/shell-manifest.d.mts"],
+  "exclude": ["src/sw"]
 }

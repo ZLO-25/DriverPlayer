@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.sw.json --noEmit && vite build && vite build -c vite.sw.config.ts",
     "preview": "vite preview",
-    "hash": "node scripts/make-hash.mjs"
+    "hash": "node scripts/make-hash.mjs",
+    "test:e2e": "node tests/e2e/stage2.cjs && node tests/e2e/stage3.cjs --no-build && node tests/e2e/stage4.cjs --no-build && node tests/e2e/stage5.cjs --no-build"
   },
   "devDependencies": {
     "typescript": "^5.9.0",
