@@ -174,3 +174,50 @@ a { color: var(--accent); }
   #app { padding-top: 16px; }
   .row { padding: 12px 10px; }
 }
+
+/* ── 第 3 階段：緩衝條、統計、設定頁 ───────────────────── */
+.topbar-actions { display: flex; gap: 12px; align-items: center; }
+.settings-link { text-decoration: none; }
+
+.player-status { align-items: center; }
+.buffer-bar {
+  position: relative;
+  height: 10px;
+  margin-top: 10px;
+  border-radius: 5px;
+  background: #0d1014;
+  overflow: hidden;
+  cursor: pointer;
+}
+.buffer-bar .buffered-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: #5c6b85; /* 淺色區段 = 已緩衝 */
+}
+.buffer-bar .buffer-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--accent);
+}
+.player .stats { margin-top: 6px; font-size: 0.85rem; color: var(--muted); }
+.player .buffering { margin-top: 6px; color: #ffd479; font-size: 0.9rem; }
+.player .buffering[hidden], .player .stall-reason[hidden], .player .start-play[hidden] { display: none; }
+.player .stall-reason { margin-top: 6px; color: #ffb4a8; font-size: 0.9rem; }
+.player .start-play { margin-top: 8px; }
+
+.settings h2 { margin: 0 0 12px; }
+.settings h3 { margin: 0; font-size: 1.05rem; }
+.settings .panel {
+  background: var(--panel);
+  border-radius: var(--radius);
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.settings .inline { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.settings p { margin: 0; }
+.settings .message.error { color: var(--error); }
+.settings button.armed { background: #6b2323; border-color: #a33; }
+.settings input[type='number'] { width: 8rem; }

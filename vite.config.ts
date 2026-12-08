@@ -1,11 +1,6 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 
-/**
- * GitHub Pages 的 project site 網址是 https://<帳號>.github.io/<repo 名稱>/
- * 所以所有資源路徑都要加上 /DriverPlayer/ 前綴。
- * 如果 repo 改名，只要改這一行（大小寫要一致）。
- */
-const BASE_PATH = '/DriverPlayer/';
+import { BASE_PATH } from './vite.shared';
 
 /**
  * 內容安全政策（CSP）：告訴瀏覽器「這個頁面只准從哪些地方載入程式與連線」。
@@ -56,14 +51,8 @@ export default defineConfig(({ mode }) => {
       target: 'es2022',
       // 不產生 source map，避免把原始碼結構公開在網站上
       sourcemap: false,
-      rollupOptions: {
-        // Service Worker 是第二個進入點；必須輸出成固定檔名 sw.js（不能有 hash），
-        // 這樣它的 scope 才會是 /DriverPlayer/，也才能直接用固定網址註冊
-        input: { main: 'index.html', sw: 'src/sw/sw.ts' },
-        output: {
-          entryFileNames: (chunk) => (chunk.name === 'sw' ? 'sw.js' : 'assets/[name]-[hash].js'),
-        },
-      },
+      // Service Worker 另外用 vite.sw.config.ts 建置（接在這次建置之後），
+      // 這樣它可以自由 import 共用程式，又不會被 rollup 拆成多個檔案
     },
   };
 });

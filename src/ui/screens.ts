@@ -110,7 +110,12 @@ export function homeScreen(opts: { onLogout: () => void }) {
       'header',
       { class: 'topbar' },
       h('a', { class: 'brand', href: '#/' }, 'DriverPlayer'),
-      h('button', { onclick: (() => opts.onLogout()) as EventListener }, '登出'),
+      h(
+        'div',
+        { class: 'topbar-actions' },
+        h('a', { class: 'settings-link', href: '#/settings' }, '⚙️ 設定'),
+        h('button', { onclick: (() => opts.onLogout()) as EventListener }, '登出'),
+      ),
     ),
     banner,
     content,

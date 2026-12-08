@@ -33,8 +33,10 @@ import { fetchSignedInEmail, isEmailAllowed } from './auth/allowlist';
 import { mount } from './ui/dom';
 import { createBrowser, type Browser } from './ui/browser';
 import { clearDriveCache } from './drive/api';
-import { resetRoute } from './router';
-import { initServiceWorker } from './sw/register';
+import { onRouteChange, parseHash, resetRoute } from './router';
+import { cancelFolderPreload, startFolderPreload } from './preload/policy';
+import { createSettings, type SettingsPage } from './ui/settings';
+import { initServiceWorker, setSessionUnlocked } from './sw/register';
 import {
   checkingScreen,
   configMissingScreen,
@@ -120,18 +122,25 @@ function showPassword(notice?: string) {
 function teardownBrowser() {
   currentBrowser?.destroy(); // 同時停掉播放器與串流
   currentBrowser = null;
+  offRoute?.();
+  offRoute = null;
+  currentSettings?.destroy();
+  currentSettings = null;
+  cancelFolderPreload();
   clearDriveCache(); // 檔名等 metadata 不留在記憶體
   resetRoute();
 }
 
 function beginSession() {
   // 註冊 Service Worker；token 要等登入後才會透過事件交給它
+  setSessionUnlocked(true); // 告訴 SW 密碼門已通過，之後才會提供串流與快取內容
   void initServiceWorker();
   startIdleLock(() => {
     // 閒置 30 分鐘：token 只清掉不撤銷（回來輸入密碼後可以靜默取回）
     teardownBrowser();
     clearToken(); // 會通知 SW 清除它那份 token
     lockSession();
+    setSessionUnlocked(false); // SW 立刻停止提供內容（含快取）
     showPassword('閒置超過 30 分鐘，已自動鎖定。');
   });
 }
@@ -140,6 +149,7 @@ async function endSession(notice?: string) {
   stopIdleLock();
   teardownBrowser();
   lockSession();
+  setSessionUnlocked(false);
   await revokeAndClear();
   showPassword(notice);
 }
@@ -192,14 +202,43 @@ async function login({ fromPasswordGate }: { fromPasswordGate: boolean }) {
 
 let unsubscribeToken: (() => void) | null = null;
 let currentBrowser: Browser | null = null;
+let currentSettings: SettingsPage | null = null;
+let offRoute: (() => void) | null = null;
+let persistRequested = false;
 
 function showHome() {
   const home = homeScreen({ onLogout: () => void endSession('已登出，Google 授權已撤銷。') });
   mount(app, home.root);
   currentBrowser?.destroy();
-  // 第 3 階段會在這裡接上 onFolderEntered 來預載
-  currentBrowser = createBrowser();
+  currentBrowser = createBrowser({
+    onFolderEntered: (_id, items) => startFolderPreload(items),
+    onFolderLeft: cancelFolderPreload,
+  });
   home.content.append(currentBrowser.root);
+
+  // #/settings 顯示設定頁、隱藏資料夾瀏覽器（瀏覽器本身仍會依網址停掉播放與預載）
+  offRoute?.();
+  currentSettings?.destroy();
+  currentSettings = null;
+  const showRoute = () => {
+    const onSettings = parseHash().name === 'settings';
+    currentBrowser!.root.hidden = onSettings;
+    if (onSettings && !currentSettings) {
+      currentSettings = createSettings();
+      home.content.append(currentSettings.root);
+    } else if (!onSettings && currentSettings) {
+      currentSettings.destroy();
+      currentSettings = null;
+    }
+  };
+  offRoute = onRouteChange(showRoute);
+  showRoute();
+
+  // 第一次成功登入後靜默要求「永久保存」，瀏覽器空間不足時才不會自動清掉快取；被拒絕也不影響使用
+  if (!persistRequested) {
+    persistRequested = true;
+    void navigator.storage?.persist?.().catch(() => {});
+  }
 
   unsubscribeToken?.();
   unsubscribeToken = onTokenEvent((e) => {

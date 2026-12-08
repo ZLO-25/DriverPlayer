@@ -15,6 +15,8 @@ const ICONS = { folder: '📁', video: '🎬', audio: '🎵' } as const;
 export interface BrowserOptions {
   /** 進入資料夾、列表載入完成後呼叫（第 3 階段用來預載；items 含被隱藏的字幕） */
   onFolderEntered?: (folderId: string, items: BrowseItem[]) => void;
+  /** 離開目前列表（回起始頁、設定頁、換資料夾、關閉瀏覽器）時呼叫，用來取消預載 */
+  onFolderLeft?: () => void;
 }
 
 export interface Browser {
@@ -171,15 +173,18 @@ export function createBrowser(options: BrowserOptions = {}): Browser {
   function render() {
     const route = parseHash();
     const mySeq = ++seq;
-    if (route.name === 'home') {
+    if (route.name === 'home' || route.name === 'settings') {
+      // 設定頁由 main.ts 另外顯示；這裡只要停掉播放與預載
       closePlayer();
+      if (listKey !== null) options.onFolderLeft?.();
       listKey = null;
-      renderStart();
+      if (route.name === 'home') renderStart();
       return;
     }
     const key = route.name === 'shared' ? 'shared' : route.folderId;
     if (key !== listKey) {
       closePlayer();
+      options.onFolderLeft?.();
       void loadList(route, key, mySeq);
       return;
     }
@@ -196,6 +201,7 @@ export function createBrowser(options: BrowserOptions = {}): Browser {
       off();
       seq++;
       closePlayer();
+      options.onFolderLeft?.();
       items = [];
       root.remove();
     },

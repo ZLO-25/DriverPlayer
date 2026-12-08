@@ -8,10 +8,11 @@
   ① 密碼門 → ② Google 登入（drive.readonly）→ ③ email 白名單
         │ ④ 資料夾瀏覽 → 點檔案播放，並把 access token 交給 Service Worker
         ▼
-[Service Worker] 攔截 /stream/{fileId} → Range 請求 Drive → 回傳給 <video>/<audio>
+[Service Worker] 攔截 /stream/{fileId} → 先查區塊快取 → 缺的才 Range 請求 Drive → 回傳給 <video>/<audio>
+                 資料夾預載、LRU 快取也在這裡
 ```
 
-目前進度：**第 2 階段**（資料夾瀏覽、Service Worker 串流播放；第 1 階段的登入與密碼門已完成）。
+目前進度：**第 3 階段**（預載、區塊快取、開播緩衝門檻、卡頓診斷與設定頁；第 1 階段的登入與密碼門、第 2 階段的資料夾瀏覽與 Service Worker 串流已完成）。
 
 ---
 
@@ -151,7 +152,9 @@ npm run build && npm run preview   # 用正式建置（含 CSP）預覽：http:/
 ```
 .github/workflows/deploy.yml   自動建置與部署
 index.html                     頁面骨架（建置時注入 CSP）
-vite.config.ts                 base path（/DriverPlayer/）與 CSP 設定
+vite.config.ts                 頁面建置：CSP 設定
+vite.sw.config.ts              Service Worker 的獨立建置（輸出單一檔案 dist/sw.js）
+vite.shared.ts                 兩個建置共用的 base path（/DriverPlayer/）
 scripts/make-hash.mjs          產生密碼 / email 雜湊
 src/
   config.ts                    所有可調整數值 + 建置時注入的 Secrets
@@ -164,11 +167,19 @@ src/
   router.ts                    #/ hash 路由（GitHub Pages 沒有 SPA 改寫，所以不用真路徑）
   drive/api.ts                 Drive API 客戶端（401 自動換 token 重試、metadata 快取）
   drive/mediaTypes.ts          判斷影片/音訊/字幕、自然排序
-  player/player.ts             <video>/<audio> 播放器、錯誤說明、網速顯示
+  player/player.ts             播放器：開播門檻、緩衝條、統計列、卡頓診斷
+  preload/policy.ts            預載策略：偵測網路類型、決定預載幾個檔案
   shared/messages.ts           頁面與 Service Worker 的訊息型別
-  sw/sw.ts                     Service Worker（建置成 dist/sw.js）
-  sw/register.ts               頁面端橋接：註冊 SW、同步 token
-  ui/                          畫面（含 browser.ts 資料夾瀏覽器）
+  sw/sw.ts                     Service Worker 進入點（建置成 dist/sw.js），分派訊息
+  sw/stream.ts                 /stream/ 處理：快取優先、缺的向 Drive 要
+  sw/chunkCache.ts             區塊快取 + LRU（Cache Storage）
+  sw/db.ts                     IndexedDB 極簡封裝（快取索引、設定）
+  sw/preload.ts                預載佇列（最多 3 個並行，播放時讓路）
+  sw/drive.ts                  帶 token 的 Drive Range 請求（401 / 403 重試）
+  sw/token.ts                  token 與「是否已解鎖」旗標（只放記憶體）
+  sw/stats.ts                  網速統計與「播放是否忙碌」
+  sw/register.ts               頁面端橋接：註冊 SW、同步 token、送訊息、查快取用量
+  ui/                          畫面（含 browser.ts 資料夾瀏覽器、settings.ts 設定頁）
 ```
 
 ## 串流播放怎麼運作
@@ -193,6 +204,100 @@ src/
 - **為什麼 SW 重啟後會重新要 token**：瀏覽器會在 SW 閒置時把它終止，記憶體跟著消失（token 也沒了）。
   下次請求來時 SW 發現沒有 token，就向開著的頁面發 `need-token`，頁面靜默更新後回覆；
   Drive 回 401 時也一樣（強制要新的）。頁面關著就拿不到 token，所以要保持分頁開啟。
+
+## 預載與快取怎麼運作
+
+### 區塊快取 + LRU
+
+```
+ 檔案（例如 16 MB）依 chunkSize（1 MiB）切成固定區塊：
+   ┌──────┬──────┬──────┬──────┬ … ┬──────┬───┐
+   │ c0   │ c1   │ c2   │ c3   │   │ c14  │c15│   ← 最後一塊可以比較短
+   └──────┴──────┴──────┴──────┴ … ┴──────┴───┘
+     ▲已快取        ▲沒有         ▲已快取（結尾，放 mp4 索引）
+
+ 播放 Range: bytes=S-E：
+   逐塊往後走 ─┬─ 這塊在快取 ──▶ 直接讀，切出需要的部分
+               └─ 這塊沒有   ──▶ 向 Drive 要「連續缺的那一段」，
+                                 邊下載邊送給播放器；湊滿一整塊才寫進快取
+
+ 位元組 → Cache Storage 'dp-chunks-v1'      索引（用量、最後存取時間、檔案總長度）→ IndexedDB 'dp-cache'
+
+ LRU：每次讀 / 寫區塊都記下 lastAccess。寫入後若總量 > 上限，
+      從 lastAccess 最舊的開始刪，直到 ≤ 上限的 90%。
+```
+
+- 快取只在「解鎖」期間提供內容：鎖定、閒置鎖定、登出時頁面會通知 SW，之後 `/stream/` 一律回 401
+  （SW 被瀏覽器終止重啟後會向頁面詢問目前是否解鎖）。
+- 如果某個檔案在雲端被換成別的內容（總長度不同），該檔案的快取會自動作廢。
+
+### 預載佇列：播放優先
+
+```
+ 進入資料夾（直接含影音檔）
+   │ 依網路類型挑前 N 個檔案，每個檔案兩段：開頭 headBytes、結尾 tailBytes
+   ▼
+ 佇列 [A 開頭][A 結尾][B 開頭][B 結尾] …         同時最多 3 個 Drive 請求
+   │
+   │ 使用者開始播放（有人在讀 /stream/）
+   ├──▶ 立刻中止所有預載請求，工作塞回佇列最前面
+   │
+   │ 播放連續 3 秒沒有再讀取（瀏覽器緩衝已滿，或已暫停）
+   └──▶ 預載自動繼續（resumeAfterIdleMs）
+
+ 進入另一個資料夾 / 回首頁 / 設定頁 / 鎖定 / 登出 ──▶ 取消預載
+```
+
+### 開播緩衝門檻
+
+```
+ 設定 src 後不立刻播放，畫面顯示「緩衝中… 3.2 / 6 秒」
+   以下任一條件成立就開始播：
+     ① 前方已緩衝 ≥ 6 秒（音訊 3 秒）
+     ② 已送出 ≥ 6 MiB（音訊 1 MiB）
+     ③ readyState = HAVE_ENOUGH_DATA
+     ④ 整個檔案已經載入（檔案很短）
+   被瀏覽器的自動播放政策擋下 → 顯示「▶ 開始播放」按鈕
+ （只管第一次開播；之後拖曳進度條交給瀏覽器）
+```
+
+### 卡頓原因判斷
+
+| 卡頓時「前方已緩衝」 | 顯示 | 意思 |
+|---|---|---|
+| < 1 秒 | 卡頓原因：網路 | 資料還沒到，下載速度跟不上影片位元率 |
+| ≥ 3 秒（或掉格數快速增加） | 卡頓原因：解碼 | 資料都下載好了，裝置解碼跟不上（HEVC、4K 常見） |
+
+### 新增的設定值（`src/config.ts`）
+
+| 設定 | 預設 | 說明 |
+|---|---|---|
+| `buffer.videoStartSeconds` / `videoStartBytes` | 6 秒 / 6 MiB | 影片開播門檻 |
+| `buffer.audioStartSeconds` / `audioStartBytes` | 3 秒 / 1 MiB | 音訊開播門檻 |
+| `preload.wifiFiles` / `wifiHeadBytes` | 20 個 / 4 MiB | Wi-Fi 預載的檔案數與每檔開頭大小 |
+| `preload.cellularFiles` / `cellularHeadBytes` | 5 個 / 2 MiB | 行動網路（或省流量模式）的對應值 |
+| `preload.tailBytes` | 1 MiB | 每檔預載結尾大小（mp4 索引常在檔尾） |
+| `preload.maxConcurrent` | 3 | 預載同時連線數上限 |
+| `preload.resumeAfterIdleMs` | 3000 | 播放停止讀取多久後恢復預載 |
+| `preload.unknownNetworkAs` | `'cellular'` | 判斷不出網路類型時當作哪一種 |
+| `cache.chunkSize` | 1 MiB | 區塊大小 |
+| `cache.defaultLimitBytes` | 2 GiB | 預設快取上限（設定頁可改，存在 IndexedDB） |
+| `cache.minLimitBytes` / `maxLimitBytes` | 256 MiB / 50 GiB | 設定頁可調範圍 |
+| `stall.networkSlowAheadSeconds` | 1 | 低於此秒數判定為網路慢 |
+| `stall.decodeAheadSeconds` | 3 | 高於此秒數仍卡判定為解碼慢 |
+
+### Windows 桌機的網路類型限制
+
+預載策略靠 `navigator.connection.type` 區分 Wi-Fi 與行動網路，但 **Windows 桌機版 Chrome 不提供 `type`**
+（值是 `undefined`），所以桌機會落到 `preload.unknownNetworkAs`，預設 `'cellular'`（只預載 5 個、每個 2 MiB）。
+如果你的桌機一向接 Wi-Fi 或有線網路、想預載更多，把 `src/config.ts` 的
+
+```ts
+unknownNetworkAs: 'cellular' as 'cellular' | 'wifi',
+```
+
+改成 `'wifi'`，commit 到 main 重新部署即可。瀏覽器開啟「省流量模式」（`saveData`）時一律當作行動網路。
+設定頁會顯示目前判斷的結果（Wi-Fi / 行動網路 / 判斷不出來→當作…）。
 
 ## 格式相容表
 
@@ -221,6 +326,31 @@ src/
    ffmpeg -i in.mkv -c copy -movflags +faststart out.mp4
    ```
    音訊是 AC3 / DTS 的話要轉音訊：`ffmpeg -i in.mkv -c:v copy -c:a aac out.mp4`。
+
+---
+
+## 第 3 階段測試清單
+
+> 一樣用 `npm run build && npm run preview` 或正式網址測。建置現在是兩段（頁面 + `sw.js`），`npm run build` 會一次做完。
+
+| # | 測試 | 預期結果 |
+|---|---|---|
+| 1 | Wi-Fi（或把 `unknownNetworkAs` 改 `'wifi'`）進入含 30 個以上影片的資料夾，F12 → Network 篩選 `googleapis` | 約 20 個檔案各有一個 `Range: bytes=0-4194303` 與一個檔尾的請求；設定頁的預載狀態從排隊變成完成 |
+| 2 | 行動網路（Android 用行動數據，或開省流量模式）重做 1 | 只預載 5 個檔案，開頭請求是 `bytes=0-2097151` |
+| 3 | 預載進行中看 Network | 同時進行中的 Drive 請求不超過 3 個 |
+| 4 | 預載進行中點開一個影片播放 | 預載請求立刻被取消（Network 顯示 cancelled），播放速度不受影響；影片緩衝滿、暫停約 3 秒後預載自動繼續 |
+| 5 | 第二次開啟已預載的檔案（開頭已在快取） | 幾乎立刻開始播放；Network 只看到開頭之後的 Range，開頭 4 MiB 沒有再下載 |
+| 6 | 開啟影片 | 先顯示「緩衝中… x / 6 秒」，達標後才自動開始播放；音訊門檻是 3 秒 |
+| 7 | 播放時看畫面 | 緩衝條（淺色 = 已緩衝、細線 = 目前位置，點擊可跳轉）與「網速 · 前方已緩衝 · 卡頓 · 掉格」統計列 |
+| 8 | 設定頁把快取上限調成 0.5 GB、播放多個大檔超過 0.5 GB | 快取用量不會超過上限；最久沒看的檔案先被清掉（再開它會重新下載） |
+| 9 | 設定頁 | 顯示「快取已用 / 上限」、整個網站用量與配額、是否永久保存（可按鈕要求）、目前網路模式與預載狀態；數字與 F12 → Application → Storage 大致吻合 |
+| 10 | 按「清除快取」 | 第一次按變成「再按一次確認清除」，再按才清；用量歸零 |
+| 11 | 用 Chrome DevTools 把網路限速成 Slow 3G 後播放 | 卡頓時顯示「卡頓原因：網路…」 |
+| 12 | 播放 4K 或 HEVC 高位元率檔案（本機網路夠快）而畫面卡 | 顯示「卡頓原因：解碼…」，掉格數增加 |
+| 13 | 5 GB 大檔拖到 80% | 2 秒內開始播放，Network 的新 Range 起點在 80% 附近（有快取機制後仍然如此），舊請求被取消 |
+| 14 | 播放超過 1 小時（token 到期） | 照樣不中斷（SW 向頁面要新 token）；預載中途 token 到期也會自動換新 |
+| 15 | 閒置鎖定或登出後，在另一個分頁網址列直接開 `/DriverPlayer/stream/<已快取的 id>` | 回 401，不會吐出快取內容 |
+| 16 | F12 → Console | 沒有 token、檔名或清單輸出 |
 
 ---
 

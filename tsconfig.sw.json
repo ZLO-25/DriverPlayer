@@ -12,5 +12,5 @@
     "isolatedModules": true,
     "skipLibCheck": true
   },
-  "include": ["src/sw/sw.ts", "src/shared", "src/env.d.ts"]
+  "include": ["src/sw/sw.ts", "src/config.ts", "src/shared", "src/env.d.ts"]
 }
