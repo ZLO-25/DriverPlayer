@@ -5,8 +5,7 @@
  */
 import { CONFIG } from '../config';
 
-export interface MediaSessionOptions {
-  media: HTMLMediaElement;
+export interface MediaSessionMeta {
   title: string;
   /** 資料夾名稱（不知道就不填） */
   artist?: string;
@@ -15,10 +14,19 @@ export interface MediaSessionOptions {
   onNext?: () => void;
 }
 
+export interface MediaSessionOptions extends MediaSessionMeta {
+  media: HTMLMediaElement;
+}
+
+export interface MediaSessionHandle {
+  update(meta: MediaSessionMeta): void;
+  detach(): void;
+}
+
 const POSITION_EVERY_MS = 5000;
 
-export function attachMediaSession(opts: MediaSessionOptions): () => void {
-  if (!('mediaSession' in navigator)) return () => {};
+export function attachMediaSession(opts: MediaSessionOptions): MediaSessionHandle {
+  if (!('mediaSession' in navigator)) return { update() {}, detach() {} };
   const ms = navigator.mediaSession;
   const { media } = opts;
   const step = CONFIG.playback.seekStepSeconds;
@@ -45,10 +53,14 @@ export function attachMediaSession(opts: MediaSessionOptions): () => void {
     }
   }
 
-  try {
-    ms.metadata = new MediaMetadata({ title: opts.title, artist: opts.artist ?? '', album: 'DriverPlayer' });
-  } catch {
-    /* 略過 */
+  function update(meta: MediaSessionMeta) {
+    try {
+      ms.metadata = new MediaMetadata({ title: meta.title, artist: meta.artist ?? '', album: 'DriverPlayer' });
+    } catch {
+      /* 略過 */
+    }
+    handler('previoustrack', meta.onPrevious ?? null);
+    handler('nexttrack', meta.onNext ?? null);
   }
 
   handler('play', () => void media.play().catch(() => {}));
@@ -64,14 +76,15 @@ export function attachMediaSession(opts: MediaSessionOptions): () => void {
     if (d.fastSeek && typeof media.fastSeek === 'function') media.fastSeek(d.seekTime);
     else media.currentTime = d.seekTime;
   });
-  handler('previoustrack', opts.onPrevious ?? null);
-  handler('nexttrack', opts.onNext ?? null);
+  update(opts);
 
   const onPlay = () => {
     ms.playbackState = 'playing';
     updatePosition();
   };
   const onPause = () => {
+    // 若程式剛做完「暫停再開始」喚醒，事件到達時其實已在播放，不要把鎖定畫面切回暫停
+    if (!media.paused) return;
     ms.playbackState = 'paused';
     updatePosition();
   };
@@ -88,17 +101,20 @@ export function attachMediaSession(opts: MediaSessionOptions): () => void {
     if (!media.paused) updatePosition();
   }, POSITION_EVERY_MS);
 
-  return () => {
-    window.clearInterval(timer);
-    for (const [ev, fn] of events) media.removeEventListener(ev, fn);
-    for (const a of ['play', 'pause', 'stop', 'seekbackward', 'seekforward', 'seekto', 'previoustrack', 'nexttrack'] as const) {
-      handler(a, null);
-    }
-    try {
-      ms.metadata = null;
-      ms.playbackState = 'none';
-    } catch {
-      /* 略過 */
-    }
+  return {
+    update,
+    detach() {
+      window.clearInterval(timer);
+      for (const [ev, fn] of events) media.removeEventListener(ev, fn);
+      for (const a of ['play', 'pause', 'stop', 'seekbackward', 'seekforward', 'seekto', 'previoustrack', 'nexttrack'] as const) {
+        handler(a, null);
+      }
+      try {
+        ms.metadata = null;
+        ms.playbackState = 'none';
+      } catch {
+        /* 略過 */
+      }
+    },
   };
 }

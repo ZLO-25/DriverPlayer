@@ -180,23 +180,30 @@ export function createOfflinePage(opts: { offlineMode: boolean }): OfflinePage {
       return;
     }
     if (player?.fileId === fileId) return;
-    player?.destroy();
-    player = null;
     const playlist = doneList();
     const idx = playlist.findIndex((r) => r.fileId === fileId);
-    if (idx < 0) return; // 還沒下載完成的不能播
+    if (idx < 0) {
+      player?.destroy();
+      player = null;
+      return; // 還沒下載完成的不能播
+    }
     const toFile = (r: DownloadRecord) => ({ id: r.fileId, name: r.name, mimeType: r.mimeType, size: String(r.size) });
     const cur = playlist[idx];
-    player = createPlayer({
+    const trackOpts = {
       file: toFile(cur),
-      kind: cur.kind,
       folderName: '離線下載',
       prev: playlist[idx - 1] ? toFile(playlist[idx - 1]) : null,
       next: playlist[idx + 1] ? toFile(playlist[idx + 1]) : null,
-      onNavigate: (f) => navigate(offlineHash(f.id)),
+      onNavigate: (f: { id: string }) => navigate(offlineHash(f.id)),
       onClose: () => navigate(offlineHash()),
-    });
-    playerSlot.replaceChildren(player.root);
+    };
+    if (player && player.kind === cur.kind) {
+      player.load(trackOpts);
+    } else {
+      player?.destroy();
+      player = createPlayer({ ...trackOpts, kind: cur.kind });
+      playerSlot.replaceChildren(player.root);
+    }
   }
 
   const offEvent = onDownloadEvent((e) => {

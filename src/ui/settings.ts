@@ -11,6 +11,8 @@ import { removeAllDownloads } from '../offline/downloader';
 import { offlineUsedBytes } from '../offline/store';
 import { clearCache, onPreloadStatus, requestCacheStats, setCacheLimit } from '../sw/register';
 import type { CacheStats } from '../shared/messages';
+import { aboutHash } from '../router';
+import { APP_VERSION, CHANGELOG } from '../version';
 import { h } from './dom';
 import { fmtBytes } from './format';
 
@@ -196,6 +198,18 @@ export function createSettings(): SettingsPage {
         `預載數量：Wi-Fi 前 ${CONFIG.preload.wifiFiles} 個、行動網路前 ${CONFIG.preload.cellularFiles} 個。Windows 桌機版 Chrome 不提供網路類型，會套用預設值（「${CONFIG.preload.unknownNetworkAs === 'wifi' ? 'Wi-Fi' : '行動網路'}」），可在 src/config.ts 的 preload.unknownNetworkAs 修改。`,
       ),
       preloadLine,
+    ),
+    h(
+      'div',
+      { class: 'panel stack' },
+      h('h3', {}, '關於與版本'),
+      h('p', {}, `目前版本：v${APP_VERSION}（${CHANGELOG[0]?.date ?? ''}）`),
+      CHANGELOG[0] && h('p', { class: 'muted' }, `最新更新：${CHANGELOG[0].title}`),
+      h(
+        'div',
+        { class: 'inline' },
+        h('a', { class: 'button-link', href: aboutHash() }, '查看完整版本歷程'),
+      ),
     ),
   );
 

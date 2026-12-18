@@ -1,12 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- 深色底；主要圖案都放在中央 80% 的安全區內（maskable 圖示外圈會被裁切） -->
-  <rect width="512" height="512" fill="#111418"/>
-  <!-- 雲朵 -->
-  <path d="M168 330c-34 0-60-24-60-56 0-29 22-52 51-55 8-38 41-65 82-65 33 0 61 19 74 47 3-1 7-1 10-1 36 0 65 28 65 63 0 36-29 67-65 67z" fill="#1f2f4d" stroke="#4f8cff" stroke-width="10" stroke-linejoin="round"/>
-  <!-- 播放三角 -->
-  <path d="M222 214v108l92-54z" fill="#e8eaed"/>
-  <!-- 雲端硬碟三色底線 -->
-  <rect x="150" y="372" width="70" height="14" rx="7" fill="#4f8cff"/>
-  <rect x="228" y="372" width="56" height="14" rx="7" fill="#34a853"/>
-  <rect x="292" y="372" width="70" height="14" rx="7" fill="#fbbc04"/>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e3a8a"/>
+      <stop offset="55%" stop-color="#13203d"/>
+      <stop offset="100%" stop-color="#0b1120"/>
+    </linearGradient>
+    <linearGradient id="badge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#06b6d4"/>
+    </linearGradient>
+  </defs>
+  <!-- 滿版深藍漸層底；主要圖案集中在中央安全區，maskable 裁切後依然完整 -->
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <!-- 外圈發光碟盤（影音播放器意象） -->
+  <circle cx="256" cy="236" r="144" fill="#0f172a" stroke="url(#badge)" stroke-width="22"/>
+  <!-- 內圈細節光暈 -->
+  <circle cx="256" cy="236" r="112" fill="#172554" opacity="0.65"/>
+  <!-- 視覺置中的高對比播放三角 -->
+  <path d="M220 166c0-11 12-18 22-12l116 68c10 6 10 20 0 26l-116 68c-10 6-22-1-22-12z" fill="#ffffff"/>
+  <!-- 底部雲端硬碟三色識別條 -->
+  <rect x="132" y="408" width="76" height="22" rx="11" fill="#4f8cff"/>
+  <rect x="218" y="408" width="76" height="22" rx="11" fill="#34a853"/>
+  <rect x="304" y="408" width="76" height="22" rx="11" fill="#fbbc04"/>
 </svg>
