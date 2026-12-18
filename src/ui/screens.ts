@@ -2,7 +2,11 @@
  * 各個畫面。每個函式只負責「畫出來」和「把使用者的動作回報出去」，
  * 流程判斷（下一步去哪）由 main.ts 負責。
  */
+import { aboutHash } from '../router';
+import { APP_VERSION } from '../version';
 import { h } from './dom';
+
+const ICON_SRC = `${import.meta.env.BASE_URL}icons/favicon.svg`;
 
 function card(title: string, ...children: Node[]) {
   return h('section', { class: 'card' }, h('h1', {}, title), ...children);
@@ -62,7 +66,19 @@ export function passwordScreen(opts: {
     message,
   );
   queueMicrotask(() => input.focus());
-  return { root: card('DriverPlayer', form), ui };
+  const root = h(
+    'section',
+    { class: 'card' },
+    h(
+      'div',
+      { class: 'card-brand' },
+      h('img', { class: 'brand-icon', src: ICON_SRC, alt: '', width: '28', height: '28' }),
+      h('h1', {}, 'DriverPlayer'),
+      h('span', { class: 'version-pill muted' }, `v${APP_VERSION}`),
+    ),
+    form,
+  );
+  return { root, ui };
 }
 
 export interface PasswordUi {
@@ -124,7 +140,21 @@ export function homeScreen(opts: { onLogout: () => void; offlineMode?: boolean }
     h(
       'header',
       { class: 'topbar' },
-      h('a', { class: 'brand', href: '#/' }, 'DriverPlayer'),
+      h(
+        'div',
+        { class: 'brand-group' },
+        h(
+          'a',
+          { class: 'brand', href: '#/' },
+          h('img', { class: 'brand-icon', src: ICON_SRC, alt: '', width: '24', height: '24' }),
+          h('span', {}, 'DriverPlayer'),
+        ),
+        h(
+          'a',
+          { class: 'version-badge', href: aboutHash(), title: '查看目前版本與歷代更新內容' },
+          `v${APP_VERSION}`,
+        ),
+      ),
       h(
         'div',
         { class: 'topbar-actions' },

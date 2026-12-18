@@ -244,29 +244,36 @@ export function createBrowser(options: BrowserOptions = {}): Browser {
     const fileId = route.fileId;
     if (!fileId) return closePlayer();
     if (player?.fileId === fileId) return;
-    closePlayer();
     const entry = items.find((it) => it.file.id === fileId);
-    if (!entry || (entry.kind !== 'video' && entry.kind !== 'audio')) return;
+    if (!entry || (entry.kind !== 'video' && entry.kind !== 'audio')) return closePlayer();
     const closeHash = route.name === 'shared' ? sharedHash() : folderHash(route.folderId);
     // 播放清單 = 目前列表的影音檔（依畫面順序）
     const playlist = items.filter((it) => it.kind === 'video' || it.kind === 'audio');
     const idx = playlist.findIndex((it) => it.file.id === fileId);
-    player = createPlayer({
+    const trackOpts = {
       file: entry.file,
-      kind: entry.kind,
       folderName: currentFolderName,
       prev: playlist[idx - 1]?.file ?? null,
       next: playlist[idx + 1]?.file ?? null,
-      onNavigate: (f) => {
+      onNavigate: (f: DriveFile) => {
         const target = playlist.find((it) => it.file.id === f.id);
         if (target) navigate(hrefFor(route, f, target.kind));
       },
       subtitles: entry.kind === 'video' ? findSubtitles(entry.file.name, items) : [],
       onClose: () => navigate(closeHash),
-    });
-    playerSlot.replaceChildren(player.root);
+    };
+    if (player && player.kind === entry.kind) {
+      // 同類型直接沿用同一個 <video>/<audio> 與 Media Session，避免換下一首時被瀏覽器中斷或卡在假播放狀態
+      player.load(trackOpts);
+    } else {
+      closePlayer();
+      player = createPlayer({ ...trackOpts, kind: entry.kind });
+      playerSlot.replaceChildren(player.root);
+    }
     // 播放器出現在被點的那一列下方；只在看不到時才捲動（nearest），不會讓畫面亂跳
-    requestAnimationFrame(() => playerSlot.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+    if (!document.fullscreenElement) {
+      requestAnimationFrame(() => playerSlot.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+    }
   }
 
   async function loadList(route: Extract<Route, { name: 'folder' | 'shared' }>, key: string, mySeq: number) {
@@ -298,8 +305,8 @@ export function createBrowser(options: BrowserOptions = {}): Browser {
   function render() {
     const route = parseHash();
     const mySeq = ++seq;
-    if (route.name === 'home' || route.name === 'settings' || route.name === 'offline') {
-      // 設定頁與離線頁由 main.ts 另外顯示；這裡只要停掉播放與預載
+    if (route.name === 'home' || route.name === 'settings' || route.name === 'about' || route.name === 'offline') {
+      // 設定頁、版本頁與離線頁由 main.ts 另外顯示；這裡只要停掉播放與預載
       closePlayer();
       if (listKey !== null) options.onFolderLeft?.();
       listKey = null;

@@ -41,6 +41,7 @@ import { clearDriveCache } from './drive/api';
 import { onRouteChange, parseHash, resetRoute } from './router';
 import { cancelFolderPreload, startFolderPreload } from './preload/policy';
 import { createSettings, type SettingsPage } from './ui/settings';
+import { createAboutPage, type AboutPage } from './ui/about';
 import { createOfflinePage, type OfflinePage } from './ui/offline';
 import { initServiceWorker, onSwUpdate, setSessionUnlocked } from './sw/register';
 import { recoverDownloads, setDownloaderEnabled } from './offline/downloader';
@@ -142,6 +143,8 @@ function teardownBrowser() {
   offRoute = null;
   currentSettings?.destroy();
   currentSettings = null;
+  currentAbout?.destroy();
+  currentAbout = null;
   currentOffline?.destroy();
   currentOffline = null;
   offInstall?.();
@@ -252,6 +255,7 @@ async function login({ fromPasswordGate }: { fromPasswordGate: boolean }) {
 let unsubscribeToken: (() => void) | null = null;
 let currentBrowser: Browser | null = null;
 let currentSettings: SettingsPage | null = null;
+let currentAbout: AboutPage | null = null;
 let currentOffline: OfflinePage | null = null;
 let offInstall: (() => void) | null = null;
 let offRoute: (() => void) | null = null;
@@ -292,27 +296,39 @@ function showHome(offlineMode = false) {
     home.content.append(notice);
     const r = parseHash().name;
     // 預設落在離線清單，不要停在需要 Google 的起始頁
-    if (r !== 'offline' && r !== 'settings') history.replaceState(null, '', `${location.pathname}${location.search}${offlineHash()}`);
+    if (r !== 'offline' && r !== 'settings' && r !== 'about') {
+      history.replaceState(null, '', `${location.pathname}${location.search}${offlineHash()}`);
+    }
   }
 
-  // #/settings、#/offline 顯示對應頁面、隱藏資料夾瀏覽器（瀏覽器本身仍會依網址停掉播放與預載）
+  // #/settings、#/about、#/offline 顯示對應頁面、隱藏資料夾瀏覽器（瀏覽器本身仍會依網址停掉播放與預載）
   offRoute?.();
   currentSettings?.destroy();
   currentSettings = null;
+  currentAbout?.destroy();
+  currentAbout = null;
   currentOffline?.destroy();
   currentOffline = null;
   const showRoute = () => {
     const name = parseHash().name;
     const onSettings = name === 'settings';
+    const onAbout = name === 'about';
     const onOffline = name === 'offline';
-    if (currentBrowser) currentBrowser.root.hidden = onSettings || onOffline;
-    notice.hidden = !offlineMode || onSettings || onOffline;
+    if (currentBrowser) currentBrowser.root.hidden = onSettings || onAbout || onOffline;
+    notice.hidden = !offlineMode || onSettings || onAbout || onOffline;
     if (onSettings && !currentSettings) {
       currentSettings = createSettings();
       home.content.append(currentSettings.root);
     } else if (!onSettings && currentSettings) {
       currentSettings.destroy();
       currentSettings = null;
+    }
+    if (onAbout && !currentAbout) {
+      currentAbout = createAboutPage();
+      home.content.append(currentAbout.root);
+    } else if (!onAbout && currentAbout) {
+      currentAbout.destroy();
+      currentAbout = null;
     }
     if (onOffline && !currentOffline) {
       currentOffline = createOfflinePage({ offlineMode });

@@ -3,6 +3,7 @@
  *
  *   #/                       起始頁
  *   #/settings               設定（快取、預載）
+ *   #/about                  目前版本與版本歷程
  *   #/offline                離線下載清單
  *   #/offline/p/<fileId>     播放已下載的檔案
  *   #/shared                 與我共用
@@ -13,12 +14,14 @@
 export type Route =
   | { name: 'home' }
   | { name: 'settings' }
+  | { name: 'about' }
   | { name: 'offline'; fileId?: string }
   | { name: 'shared'; fileId?: string }
   | { name: 'folder'; folderId: string; fileId?: string };
 
 export const homeHash = () => '#/';
 export const settingsHash = () => '#/settings';
+export const aboutHash = () => '#/about';
 export const offlineHash = (fileId?: string) => (fileId ? `#/offline/p/${encodeURIComponent(fileId)}` : '#/offline');
 export const sharedHash = (fileId?: string) => (fileId ? `#/shared/p/${encodeURIComponent(fileId)}` : '#/shared');
 export const folderHash = (folderId: string, fileId?: string) =>
@@ -27,6 +30,7 @@ export const folderHash = (folderId: string, fileId?: string) =>
 export function parseHash(hash: string = location.hash): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   if (parts[0] === 'settings') return { name: 'settings' };
+  if (parts[0] === 'about') return { name: 'about' };
   if (parts[0] === 'offline') return { name: 'offline', fileId: parts[1] === 'p' ? parts[2] : undefined };
   if (parts[0] === 'shared') return { name: 'shared', fileId: parts[1] === 'p' ? parts[2] : undefined };
   if (parts[0] === 'f' && parts[1]) {

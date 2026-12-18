@@ -316,3 +316,180 @@ button.offline-mode { width: 100%; margin-top: 12px; }
   background: #1f2f4d;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
 }
+
+/* ── 品牌圖示、版本標籤與版本歷程頁 ────────────────────── */
+.brand-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.brand-icon {
+  display: block;
+  border-radius: 6px;
+  flex: none;
+}
+.card-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.card-brand h1 {
+  margin: 0;
+}
+.version-badge,
+.version-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: #1f2f4d;
+  border: 1px solid #35507d;
+  color: #9cc2ff;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.version-badge:hover {
+  background: #27406b;
+  color: #ffffff;
+}
+.version-pill {
+  margin-left: auto;
+  background: #141920;
+  border-color: #2c3440;
+  color: var(--muted);
+}
+
+.button-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 14px;
+  border-radius: var(--radius);
+  border: 1px solid #333a44;
+  background: #242a33;
+  color: var(--text);
+  text-decoration: none;
+}
+.button-link:hover {
+  background: #2d3540;
+}
+
+.about-page .panel {
+  background: var(--panel);
+  border-radius: var(--radius);
+  padding: 18px;
+  margin-bottom: 18px;
+}
+.about-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.about-icon {
+  display: block;
+  border-radius: 12px;
+  flex: none;
+}
+.about-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.about-meta h2,
+.about-meta p {
+  margin: 0;
+}
+.about-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.about-updated {
+  font-size: 0.85rem;
+}
+.changelog-heading {
+  margin: 0 0 12px;
+  font-size: 1.05rem;
+}
+.changelog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.release-card {
+  background: var(--panel);
+  border: 1px solid #262c35;
+  border-radius: var(--radius);
+  padding: 16px;
+}
+.release-card.current {
+  border-color: #3b63a8;
+  background: #1a2230;
+}
+.release-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.release-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.version-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  background: #1f2f4d;
+  color: #9cc2ff;
+}
+.current-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: #1d3b2a;
+  color: #7ee2a8;
+}
+.release-title {
+  font-size: 1rem;
+}
+.release-date {
+  font-size: 0.85rem;
+}
+.release-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #d3d7dc;
+  line-height: 1.5;
+}
+@media (max-width: 480px) {
+  .topbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .about-hero {
+    align-items: flex-start;
+  }
+}

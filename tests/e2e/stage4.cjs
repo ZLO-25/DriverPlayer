@@ -118,19 +118,25 @@ const cur = (page) => page.$eval(M, (m) => m.currentTime);
       return '片段 22：' + next.map((e) => e.range).join(', ');
     });
 
-    await L.check('播完自動播下一個', async () => {
-      await page.$eval(M, (m) => { m.currentTime = m.duration - 0.5; });
+    await L.check('播完連續自動播下一個（沿用同一個媒體元素）', async () => {
+      await page.$eval(M, (m) => { m.__sameEl = true; m.currentTime = m.duration - 0.5; });
       await page.waitForFunction(() => location.hash.endsWith('/p/m_22'), null, { timeout: 10000 });
       await waitPlaying(page);
+      L.assert(await page.$eval(M, (m) => m.__sameEl === true), '同類型換檔應沿用同一個媒體元素');
       L.assert(await page.$('.file-list .row.active'), '列表應標示正在播放');
+      // 連續再播完一首，確認可以一路接連播下去
+      await page.$eval(M, (m) => { m.currentTime = m.duration - 0.5; });
+      await page.waitForFunction(() => location.hash.endsWith('/p/m_23'), null, { timeout: 10000 });
+      await waitPlaying(page);
+      L.assert(await page.$eval(M, (m) => m.__sameEl === true), '連續自動播下一個應維持同一個媒體元素');
       return page.url().split('#')[1];
     });
 
     await L.check('上一個 / 下一個按鈕', async () => {
       await page.click('.prev');
-      await page.waitForFunction(() => location.hash.endsWith('/p/m_21'));
-      await page.click('.next');
       await page.waitForFunction(() => location.hash.endsWith('/p/m_22'));
+      await page.click('.next');
+      await page.waitForFunction(() => location.hash.endsWith('/p/m_23'));
     });
 
     await L.check('關閉「自動播下一個」後播完不跳', async () => {

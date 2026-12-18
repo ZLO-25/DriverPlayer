@@ -13,9 +13,26 @@ import { attachMediaSession } from './mediaSession';
 import { clearPosition, getResumePosition, savePosition } from './resume';
 import { loadSubtitleUrl, type SubtitleCandidate } from './subtitles';
 
+export interface PlayerTrackOptions {
+  file: DriveFile;
+  /** 目前資料夾名稱（鎖定畫面顯示用，不知道就不填） */
+  folderName?: string;
+  /** 播放清單裡的上一個／下一個（沒有就是 null）；清單 = 目前列表的影音檔，依畫面順序 */
+  prev?: DriveFile | null;
+  next?: DriveFile | null;
+  /** 切換到清單裡的另一個檔案（由瀏覽器改網址，上一頁才會正常） */
+  onNavigate: (file: DriveFile) => void;
+  /** 同資料夾內屬於這部影片的字幕檔 */
+  subtitles?: SubtitleCandidate[];
+  onClose: () => void;
+}
+
 export interface Player {
   root: HTMLElement;
-  fileId: string;
+  readonly fileId: string;
+  readonly kind: 'video' | 'audio';
+  /** 換播同一類型（video/audio）的另一個檔案，沿用同一個媒體元素與 Media Session */
+  load(opts: PlayerTrackOptions): void;
   destroy(): void;
 }
 
@@ -39,9 +56,13 @@ function formatSpeed(bytesPerSec: number): string {
 }
 
 const NETWORK_IDLE = 1;
+const HAVE_CURRENT_DATA = 2;
 const HAVE_FUTURE_DATA = 3;
 /** 掉格數在 1 秒內增加超過這個數，視為「解碼跟不上」的跡象 */
 const DROPPED_FRAMES_FAST = 5;
+/** 呼叫 play() 後若顯示播放中但進度完全沒動，隔多久嘗試一次「暫停再開始」喚醒 */
+const STARTUP_CHECK_MS = 1200;
+const MAX_STARTUP_NUDGES = 2;
 
 /** currentTime 之後連續已緩衝的秒數 */
 function bufferedAhead(media: HTMLMediaElement): number {
@@ -59,29 +80,25 @@ function unsupportedReason(ext: string): string {
   return '瀏覽器不支援這個檔案的格式或編碼';
 }
 
-export function createPlayer(opts: {
-  file: DriveFile;
-  kind: 'video' | 'audio';
-  /** 目前資料夾名稱（鎖定畫面顯示用，不知道就不填） */
-  folderName?: string;
-  /** 播放清單裡的上一個／下一個（沒有就是 null）；清單 = 目前列表的影音檔，依畫面順序 */
-  prev?: DriveFile | null;
-  next?: DriveFile | null;
-  /** 切換到清單裡的另一個檔案（由瀏覽器改網址，上一頁才會正常） */
-  onNavigate: (file: DriveFile) => void;
-  /** 同資料夾內屬於這部影片的字幕檔 */
-  subtitles?: SubtitleCandidate[];
-  onClose: () => void;
-}): Player {
-  const { file, kind } = opts;
-  const ext = extensionOf(file.name);
-  const media = h(kind === 'video' ? 'video' : 'audio', {
+export function createPlayer(opts: PlayerTrackOptions & { kind: 'video' | 'audio' }): Player {
+  const { kind } = opts;
+  const isVideo = kind === 'video';
+  const startSeconds = isVideo ? CONFIG.buffer.videoStartSeconds : CONFIG.buffer.audioStartSeconds;
+  const startBytes = isVideo ? CONFIG.buffer.videoStartBytes : CONFIG.buffer.audioStartBytes;
+
+  let currentOpts: PlayerTrackOptions = opts;
+  let currentFile = opts.file;
+  let currentPrev = opts.prev ?? null;
+  let currentNext = opts.next ?? null;
+  let ext = extensionOf(currentFile.name);
+  let fileBytes = Number(currentFile.size) || 0;
+
+  const media = h(isVideo ? 'video' : 'audio', {
     class: 'media',
     controls: true,
     preload: 'auto',
     playsinline: true,
   });
-  const { prev = null, next = null } = opts;
   const osd = h('div', { class: 'osd', role: 'status', hidden: true });
   const stage = h('div', { class: 'media-wrap' }, media, osd);
   // 倍速：記住上次選的，之後每個檔案都套用。defaultPlaybackRate 也要設，因為 load() 會把速度重設成它
@@ -97,8 +114,9 @@ export function createPlayer(opts: {
     ...rates.map((r) => h('option', { value: String(r) }, `${r}x`)),
   );
   rateSelect.value = String(initialRate);
-  const prevBtn = h('button', { class: 'prev', disabled: !prev, title: '上一個' }, '⏮ 上一個');
-  const nextBtn = h('button', { class: 'next', disabled: !next, title: '下一個' }, '下一個 ⏭');
+  const titleEl = h('strong', { class: 'player-title' }, currentFile.name);
+  const prevBtn = h('button', { class: 'prev', disabled: !currentPrev, title: '上一個' }, '⏮ 上一個');
+  const nextBtn = h('button', { class: 'next', disabled: !currentNext, title: '下一個' }, '下一個 ⏭');
   const autoNext = h('input', { class: 'autonext', type: 'checkbox' });
   autoNext.checked = localStorage.getItem('dp.autonext') !== '0'; // 預設開
   const pipBtn = h('button', { class: 'pip', hidden: true, title: '子母畫面：切到別的 App 或關螢幕時影片可繼續播' }, '子母畫面');
@@ -133,8 +151,8 @@ export function createPlayer(opts: {
     h(
       'div',
       { class: 'player-head' },
-      h('strong', { class: 'player-title' }, file.name),
-      h('button', { onclick: (() => opts.onClose()) as EventListener, 'aria-label': '關閉播放器' }, '✕ 關閉'),
+      titleEl,
+      h('button', { onclick: (() => currentOpts.onClose()) as EventListener, 'aria-label': '關閉播放器' }, '✕ 關閉'),
     ),
     stage,
     controls,
@@ -150,12 +168,14 @@ export function createPlayer(opts: {
   );
 
   let destroyed = false;
+  let trackSeq = 0;
+  let resumeAppliedForSeq = -1;
 
   function showProblem(text: string, opts2: { driveLink?: boolean; retry?: () => void } = {}) {
     const nodes: Node[] = [h('p', {}, text)];
     if (opts2.retry) nodes.push(h('button', { onclick: (() => opts2.retry!()) as EventListener }, '重試'));
     if (opts2.driveLink) {
-      nodes.push(h('a', { href: driveUrl(file.id), target: '_blank', rel: 'noopener noreferrer' }, '在 Google 雲端開啟'));
+      nodes.push(h('a', { href: driveUrl(currentFile.id), target: '_blank', rel: 'noopener noreferrer' }, '在 Google 雲端開啟'));
     }
     problem.replaceChildren(...nodes);
     problem.hidden = false;
@@ -169,7 +189,14 @@ export function createPlayer(opts: {
   function retry() {
     hideProblem();
     const resumeAt = media.currentTime;
-    media.addEventListener('loadedmetadata', () => (media.currentTime = resumeAt), { once: true });
+    const mySeq = trackSeq;
+    media.addEventListener(
+      'loadedmetadata',
+      () => {
+        if (mySeq === trackSeq) media.currentTime = resumeAt;
+      },
+      { once: true },
+    );
     media.load();
     started = true; // 重試時不再套用初次門檻
     void media.play().catch(() => {});
@@ -186,27 +213,25 @@ export function createPlayer(opts: {
   });
 
   // 續播：metadata 一到就跳到上次的位置（早於開播門檻檢查，門檻量到的才是「續播點」的緩衝）
-  media.addEventListener(
-    'loadedmetadata',
-    () => {
-      const t = getResumePosition(file.id);
-      if (t === null || !Number.isFinite(media.duration) || t >= media.duration - CONFIG.playback.resumeEndGuardSeconds) return;
-      media.currentTime = t;
-      resumeNote.replaceChildren(
-        h('span', {}, `從 ${formatClock(t)} 繼續播放 `),
-        h('button', { class: 'restart', onclick: (() => {
-          clearPosition(file.id);
-          media.currentTime = 0;
-          resumeNote.hidden = true;
-        }) as EventListener }, '從頭播放'),
-      );
-      resumeNote.hidden = false;
-    },
-    { once: true },
-  );
-
   media.addEventListener('loadedmetadata', () => {
-    if (kind === 'video' && (media as HTMLVideoElement).videoWidth === 0) {
+    if (resumeAppliedForSeq !== trackSeq) {
+      resumeAppliedForSeq = trackSeq;
+      const t = getResumePosition(currentFile.id);
+      if (t !== null && Number.isFinite(media.duration) && t < media.duration - CONFIG.playback.resumeEndGuardSeconds) {
+        const fileIdForRestart = currentFile.id;
+        media.currentTime = t;
+        resumeNote.replaceChildren(
+          h('span', {}, `從 ${formatClock(t)} 繼續播放 `),
+          h('button', { class: 'restart', onclick: (() => {
+            clearPosition(fileIdForRestart);
+            media.currentTime = 0;
+            resumeNote.hidden = true;
+          }) as EventListener }, '從頭播放'),
+        );
+        resumeNote.hidden = false;
+      }
+    }
+    if (isVideo && (media as HTMLVideoElement).videoWidth === 0) {
       showProblem('只有聲音沒有畫面：影片編碼可能不支援（常見是 HEVC）', { driveLink: true });
     }
   });
@@ -214,10 +239,13 @@ export function createPlayer(opts: {
   // 播放中定期告訴閒置鎖「使用者還在看」，否則 2 小時的電影會被 30 分鐘鎖定打斷
   media.addEventListener('timeupdate', () => {
     if (!media.paused) touch();
+    if (playbackCheckTimer !== undefined && !media.paused && Math.abs(media.currentTime - playbackCheckAt) >= 0.05) {
+      clearPlaybackCheck();
+    }
   });
 
   const offSw = onSwEvent((e) => {
-    if (e.fileId !== file.id) return;
+    if (e.fileId !== currentFile.id) return;
     if (e.type === 'net-stats') {
       bytesPerSec = e.bytesPerSec;
       servedBytes = Math.max(servedBytes, e.servedBytes);
@@ -236,11 +264,6 @@ export function createPlayer(opts: {
 
   // ── 緩衝門檻、緩衝條、統計與卡頓診斷 ──────────────────
 
-  const isVideo = kind === 'video';
-  const startSeconds = isVideo ? CONFIG.buffer.videoStartSeconds : CONFIG.buffer.audioStartSeconds;
-  const startBytes = isVideo ? CONFIG.buffer.videoStartBytes : CONFIG.buffer.audioStartBytes;
-  const fileBytes = Number(file.size) || 0;
-
   let started = false; // 初次開播門檻是否已通過（只管第一次；之後拖曳交給瀏覽器）
   let servedBytes = 0;
   let bytesPerSec = 0;
@@ -249,6 +272,46 @@ export function createPlayer(opts: {
   let lastDroppedAt = Date.now();
   let droppedFast = false;
   let wasSeeking = false;
+  let playbackCheckTimer: number | undefined;
+  let playbackCheckAt = 0;
+  let nudges = 0;
+  let nudging = false;
+
+  function clearPlaybackCheck() {
+    if (playbackCheckTimer !== undefined) {
+      window.clearTimeout(playbackCheckTimer);
+      playbackCheckTimer = undefined;
+    }
+  }
+
+  /**
+   * 開播守護：若呼叫 play() 後瀏覽器顯示「播放中」（paused=false）且資料已就緒，
+   * 但時間完全沒往前走，自動做一次「暫停再開始」喚醒播放管線（最多重試 MAX_STARTUP_NUDGES 次）。
+   */
+  function schedulePlaybackCheck(mySeq: number) {
+    clearPlaybackCheck();
+    playbackCheckAt = media.currentTime;
+    playbackCheckTimer = window.setTimeout(() => {
+      playbackCheckTimer = undefined;
+      if (destroyed || mySeq !== trackSeq || !started || media.paused || media.ended || media.seeking) return;
+      if (Math.abs(media.currentTime - playbackCheckAt) >= 0.05) return;
+      if (media.readyState < HAVE_FUTURE_DATA) {
+        schedulePlaybackCheck(mySeq);
+        return;
+      }
+      if (nudges >= MAX_STARTUP_NUDGES) return;
+      nudges++;
+      nudging = true;
+      media.pause();
+      nudging = false;
+      schedulePlaybackCheck(mySeq);
+      void media.play().catch((err: unknown) => {
+        if (destroyed || mySeq !== trackSeq || nudging || (err instanceof DOMException && err.name === 'AbortError')) return;
+        clearPlaybackCheck();
+        showStartButton();
+      });
+    }, STARTUP_CHECK_MS);
+  }
 
   function droppedFrames(): number {
     if (!isVideo) return 0;
@@ -308,11 +371,17 @@ export function createPlayer(opts: {
   }
 
   function beginPlayback() {
+    const mySeq = trackSeq;
     started = true;
     buffering.hidden = true;
-    void media.play().catch(() => {
+    startPlay.hidden = true;
+    schedulePlaybackCheck(mySeq);
+    void media.play().catch((err: unknown) => {
+      // 被換檔或內部的暫停喚醒中斷時不算「自動播放被擋」
+      if (destroyed || mySeq !== trackSeq || nudging || (err instanceof DOMException && err.name === 'AbortError')) return;
+      clearPlaybackCheck();
       // 被瀏覽器的自動播放政策擋下：讓使用者點一下
-      if (!destroyed) showStartButton();
+      showStartButton();
     });
   }
 
@@ -322,23 +391,34 @@ export function createPlayer(opts: {
     void media.play().catch(() => showStartButton());
   });
 
-  /** 初次開播門檻：任一條件成立就開始播 */
+  /** 初次開播門檻：等新檔 metadata 與解碼資料就緒，且任一緩衝條件成立就開始播 */
   function checkStart() {
     if (started || destroyed || !media.getAttribute('src')) return;
+    if (resumeAppliedForSeq !== trackSeq) {
+      buffering.textContent = `緩衝中… 0.0 / ${startSeconds} 秒`;
+      buffering.hidden = false;
+      return;
+    }
     const ahead = bufferedAhead(media);
     const wholeFileLoaded =
       Number.isFinite(media.duration) &&
       media.duration > 0 &&
       media.buffered.length > 0 &&
       media.buffered.end(media.buffered.length - 1) >= media.duration - 0.1;
+    // 等瀏覽器至少解出可播放資料（readyState >= HAVE_FUTURE_DATA）才呼叫 play()，
+    // 避免在 readyState 過低時過早 play() 導致瀏覽器卡在「顯示播放中卻沒在播」的狀態。
+    const playable =
+      media.readyState >= HAVE_FUTURE_DATA ||
+      (wholeFileLoaded && media.readyState >= HAVE_CURRENT_DATA);
     // 保險：暫停中的媒體，瀏覽器可能在「它覺得夠了」時暫停下載（networkState = IDLE），
     // 這時前方緩衝可能還不到門檻，若一直等就會永遠不開播，所以改為直接開始。
     const browserSuspended = media.networkState === NETWORK_IDLE && media.readyState >= HAVE_FUTURE_DATA;
     if (
-      ahead >= startSeconds ||
-      servedBytes >= startBytes ||
-      wholeFileLoaded ||
-      browserSuspended
+      playable &&
+      (ahead >= startSeconds ||
+        servedBytes >= startBytes ||
+        wholeFileLoaded ||
+        browserSuspended)
     ) {
       beginPlayback();
       return;
@@ -383,6 +463,7 @@ export function createPlayer(opts: {
   });
   media.addEventListener('seeking', () => {
     wasSeeking = true;
+    clearPlaybackCheck();
     drawBar();
   });
   media.addEventListener('seeked', () => {
@@ -414,7 +495,6 @@ export function createPlayer(opts: {
     if (!media.paused && media.readyState < HAVE_FUTURE_DATA) diagnoseStall();
     else if (media.readyState >= HAVE_FUTURE_DATA) clearStall();
   }, 1000);
-  drawStats();
 
   // ── 第 4 階段：續播、倍速、快捷鍵、播放清單、字幕、鎖定畫面控制 ──────────
 
@@ -428,17 +508,22 @@ export function createPlayer(opts: {
 
   // 位置紀錄：播放中定期記，暫停／拖曳／離開頁面時也記，所以意外關掉分頁最多少 5 秒
   function savePos() {
-    if (media.ended) return clearPosition(file.id);
-    savePosition(file.id, media.currentTime, media.duration);
+    if (media.ended) return clearPosition(currentFile.id);
+    savePosition(currentFile.id, media.currentTime, media.duration);
   }
   const saveTimer = window.setInterval(() => {
     if (!media.paused) savePos();
   }, CONFIG.playback.savePositionEveryMs);
-  media.addEventListener('pause', savePos);
+  media.addEventListener('pause', () => {
+    if (!media.paused) return; // 略過程式內部「暫停再開始」喚醒造成的過渡事件
+    clearPlaybackCheck();
+    savePos();
+  });
   media.addEventListener('seeked', savePos);
   media.addEventListener('ended', () => {
-    clearPosition(file.id); // 看完了，下次從頭播
-    if (autoNext.checked && next) opts.onNavigate(next);
+    clearPlaybackCheck();
+    clearPosition(currentFile.id); // 看完了，下次從頭播
+    if (autoNext.checked && currentNext) currentOpts.onNavigate(currentNext);
   });
   const onPageHide = () => savePos();
   const onVisibility = () => {
@@ -463,8 +548,8 @@ export function createPlayer(opts: {
     if (rates.includes(media.playbackRate)) rateSelect.value = String(media.playbackRate);
   });
 
-  prevBtn.addEventListener('click', () => prev && opts.onNavigate(prev));
-  nextBtn.addEventListener('click', () => next && opts.onNavigate(next));
+  prevBtn.addEventListener('click', () => currentPrev && currentOpts.onNavigate(currentPrev));
+  nextBtn.addEventListener('click', () => currentNext && currentOpts.onNavigate(currentNext));
   autoNext.addEventListener('change', () => {
     try {
       localStorage.setItem('dp.autonext', autoNext.checked ? '1' : '0');
@@ -476,10 +561,10 @@ export function createPlayer(opts: {
   // 播到 70% 就先預載下一個，連續播放時換檔不用等
   let nextPreloaded = false;
   media.addEventListener('timeupdate', () => {
-    if (nextPreloaded || !next || !(media.duration > 0)) return;
+    if (nextPreloaded || !currentNext || !(media.duration > 0)) return;
     if (media.currentTime / media.duration >= CONFIG.playback.nextPreloadAtRatio) {
       nextPreloaded = true;
-      preloadNextFile(next);
+      preloadNextFile(currentNext);
     }
   });
 
@@ -501,39 +586,16 @@ export function createPlayer(opts: {
     if (first && subsOn) first.mode = 'showing';
     subsBtn.textContent = `字幕：${subsOn ? '開' : '關'}`;
   }
-  if (isVideo && opts.subtitles?.length) {
-    void Promise.all(
-      opts.subtitles.map((c) =>
-        loadSubtitleUrl(c.file).then(
-          (url) => ({ c, url }),
-          () => null,
-        ),
-      ),
-    ).then((results) => {
-      if (destroyed) {
-        for (const r of results) if (r) URL.revokeObjectURL(r.url);
-        return;
-      }
-      let first = true;
-      for (const r of results) {
-        if (!r) continue;
-        subUrls.push(r.url);
-        const attrs: Record<string, string | boolean> = { class: 'sub-track', kind: 'subtitles', src: r.url, label: r.c.label };
-        if (r.c.lang) attrs.srclang = r.c.lang;
-        if (first) attrs.default = true;
-        media.append(h('track', attrs));
-        first = false;
-      }
-      if (subUrls.length > 0) {
-        subsBtn.hidden = false;
-        applySubs();
-      }
-    });
-    subsBtn.addEventListener('click', () => {
-      subsOn = !subsOn;
-      applySubs();
-      showOsd(`字幕：${subsOn ? '開' : '關'}`);
-    });
+  subsBtn.addEventListener('click', () => {
+    subsOn = !subsOn;
+    applySubs();
+    showOsd(`字幕：${subsOn ? '開' : '關'}`);
+  });
+  function clearSubtitles() {
+    for (const u of subUrls) URL.revokeObjectURL(u);
+    subUrls.length = 0;
+    for (const t of Array.from(media.querySelectorAll('track'))) t.remove();
+    subsBtn.hidden = true;
   }
 
   // 快捷鍵：用 capture 先於瀏覽器內建的控制列處理，並 stopImmediatePropagation，避免同一個鍵被套用兩次
@@ -593,44 +655,143 @@ export function createPlayer(opts: {
   document.addEventListener('keydown', onKeydown, true);
 
   // 鎖定畫面／耳機按鈕控制
-  const detachSession = attachMediaSession({
+  const session = attachMediaSession({
     media,
-    title: file.name,
-    artist: opts.folderName,
-    onPrevious: prev ? () => opts.onNavigate(prev) : undefined,
-    onNext: next ? () => opts.onNavigate(next) : undefined,
+    title: currentFile.name,
+    artist: currentOpts.folderName,
+    onPrevious: currentPrev ? () => currentOpts.onNavigate(currentPrev!) : undefined,
+    onNext: currentNext ? () => currentOpts.onNavigate(currentNext!) : undefined,
   });
 
-  // mkv 常回報 '' 或 'maybe' 但實際能播，所以只是註記，仍然嘗試播放
-  const guessMime = file.mimeType.startsWith(`${kind}/`) ? file.mimeType : `${kind}/${ext === 'mkv' ? 'x-matroska' : ext}`;
-  if (!media.canPlayType(guessMime)) note.textContent = '瀏覽器可能不支援此格式，仍會嘗試播放';
+  function loadTrack(nextOpts: PlayerTrackOptions, isInitial = false) {
+    if (destroyed) return;
+    if (!isInitial) {
+      savePos();
+      clearPlaybackCheck();
+      clearSubtitles();
+    }
+    const mySeq = ++trackSeq;
+    currentOpts = nextOpts;
+    currentFile = nextOpts.file;
+    currentPrev = nextOpts.prev ?? null;
+    currentNext = nextOpts.next ?? null;
+    ext = extensionOf(currentFile.name);
+    fileBytes = Number(currentFile.size) || 0;
 
-  void ensureController().then(
-    () => {
-      if (destroyed) return;
-      media.src = `${import.meta.env.BASE_URL}stream/${encodeURIComponent(file.id)}`;
+    started = false;
+    servedBytes = 0;
+    bytesPerSec = 0;
+    stalls = 0;
+    lastDropped = droppedFrames();
+    lastDroppedAt = Date.now();
+    droppedFast = false;
+    wasSeeking = false;
+    nextPreloaded = false;
+    nudges = 0;
+    subsOn = true;
+
+    titleEl.textContent = currentFile.name;
+    prevBtn.disabled = !currentPrev;
+    nextBtn.disabled = !currentNext;
+    resumeNote.hidden = true;
+    resumeNote.replaceChildren();
+    buffering.hidden = true;
+    startPlay.hidden = true;
+    clearStall();
+    hideProblem();
+    speed.textContent = '';
+    bufferBar.replaceChildren();
+
+    // mkv 常回報 '' 或 'maybe' 但實際能播，所以只是註記，仍然嘗試播放
+    const guessMime = currentFile.mimeType.startsWith(`${kind}/`)
+      ? currentFile.mimeType
+      : `${kind}/${ext === 'mkv' ? 'x-matroska' : ext}`;
+    note.textContent = !media.canPlayType(guessMime) ? '瀏覽器可能不支援此格式，仍會嘗試播放' : '';
+    drawStats();
+
+    session.update({
+      title: currentFile.name,
+      artist: currentOpts.folderName,
+      onPrevious: currentPrev ? () => currentOpts.onNavigate(currentPrev!) : undefined,
+      onNext: currentNext ? () => currentOpts.onNavigate(currentNext!) : undefined,
+    });
+
+    if (isVideo && currentOpts.subtitles?.length) {
+      void Promise.all(
+        currentOpts.subtitles.map((c) =>
+          loadSubtitleUrl(c.file).then(
+            (url) => ({ c, url }),
+            () => null,
+          ),
+        ),
+      ).then((results) => {
+        if (destroyed || mySeq !== trackSeq) {
+          for (const r of results) if (r) URL.revokeObjectURL(r.url);
+          return;
+        }
+        let first = true;
+        for (const r of results) {
+          if (!r) continue;
+          subUrls.push(r.url);
+          const attrs: Record<string, string | boolean> = { class: 'sub-track', kind: 'subtitles', src: r.url, label: r.c.label };
+          if (r.c.lang) attrs.srclang = r.c.lang;
+          if (first) attrs.default = true;
+          media.append(h('track', attrs));
+          first = false;
+        }
+        if (subUrls.length > 0) {
+          subsBtn.hidden = false;
+          applySubs();
+        }
+      });
+    }
+
+    const rate = Number(rateSelect.value) || 1;
+    media.defaultPlaybackRate = rate;
+    media.playbackRate = rate;
+
+    const startStream = () => {
+      if (destroyed || mySeq !== trackSeq) return;
+      media.src = `${import.meta.env.BASE_URL}stream/${encodeURIComponent(currentFile.id)}`;
       // 不立刻 play()：先等緩衝達到門檻（checkStart），避免一開始就卡
       checkStart();
-    },
-    (err: unknown) => showProblem(err instanceof Error ? err.message : '無法啟動串流'),
-  );
+    };
+    if (navigator.serviceWorker?.controller) {
+      startStream();
+    } else {
+      void ensureController().then(startStream, (err: unknown) => {
+        if (!destroyed && mySeq === trackSeq) {
+          showProblem(err instanceof Error ? err.message : '無法啟動串流');
+        }
+      });
+    }
+  }
+
+  loadTrack(opts, true);
 
   return {
     root,
-    fileId: file.id,
+    get fileId() {
+      return currentFile.id;
+    },
+    kind,
+    load(nextOpts) {
+      loadTrack(nextOpts, false);
+    },
     destroy() {
       savePos(); // 先記位置，再停掉播放
       destroyed = true;
+      clearPlaybackCheck();
       window.clearInterval(statsTimer);
       window.clearInterval(saveTimer);
       window.clearTimeout(osdTimer);
       window.removeEventListener('pagehide', onPageHide);
       document.removeEventListener('visibilitychange', onVisibility);
       document.removeEventListener('keydown', onKeydown, true);
-      detachSession();
+      session.detach();
       if (document.pictureInPictureElement === media) void document.exitPictureInPicture().catch(() => {});
       if (document.fullscreenElement === stage) void document.exitFullscreen().catch(() => {});
-      for (const u of subUrls) URL.revokeObjectURL(u);
+      clearSubtitles();
       offSw();
       media.pause();
       // 移除 src 並 load()，瀏覽器會取消進行中的請求，SW 的 signal 隨之中止 Drive 下載
